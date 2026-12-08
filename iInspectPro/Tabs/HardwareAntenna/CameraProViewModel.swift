@@ -106,8 +106,12 @@ final class CameraProViewModel: ObservableObject {
         }
     }
 
-    func startTorchTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+    func startTorchTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
         torchTask?.cancel()
+        store.startActiveTest(title: InspectionTestID.flashAndLidar.title(isArabic: isArabic)) { [weak self] in
+            self?.cleanupAll()
+        }
         isTorchRunning = true
         soundHaptics.playTap()
 
@@ -134,6 +138,7 @@ final class CameraProViewModel: ObservableObject {
 
                 if rem <= 0 {
                     turnOffTorch()
+                    store.clearActiveTest()
                     isTorchRunning = false
                     soundHaptics.playSuccess()
                     let lidarTextAR = lidarSupported ? "LiDAR مدعوم" : "بدون LiDAR"
@@ -143,6 +148,15 @@ final class CameraProViewModel: ObservableObject {
                         status: .passed,
                         summaryAR: "الفلاش (25→50→100%) سليم | \(lidarTextAR)",
                         summaryEN: "Flash (25→50→100%) OK | \(lidarTextEN)"
+                    )
+                    store.presentExplanation(
+                        testID: .flashAndLidar,
+                        status: .passed,
+                        readingText: "Torch: 25% → 50% → 100% | \(lidarTextEN)",
+                        whyAR: "تم تشغيل الفلاش بثلاث درجات سطوع متدرجة والتحقق من توفر حساس LiDAR.",
+                        whyEN: "Stepped flashlight through 25%, 50%, 100% and checked LiDAR mesh support.",
+                        meaningAR: "وحدة الفلاش تدرّجت بدون فصل أو سخونة.",
+                        meaningEN: "Flashlight module stepped cleanly across all brightness levels."
                     )
                     break
                 }

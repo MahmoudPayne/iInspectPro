@@ -63,7 +63,11 @@ final class AudioProViewModel: ObservableObject {
 
     // MARK: - 1. Fake Call Test (10s: Proximity + Receiver + 3s Mic Record & Playback)
     func startFakeCallTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
         cleanupAll()
+        store.startActiveTest(title: InspectionTestID.fakeCall.title(isArabic: isArabic)) { [weak self] in
+            self?.cleanupAll()
+        }
         isFakeCallRunning = true
         fakeCallProximityHit = false
         soundHaptics.playTap()
@@ -127,12 +131,23 @@ final class AudioProViewModel: ObservableObject {
                 if rem <= 0 {
                     let prox = fakeCallProximityHit
                     cleanupAll()
+                    store.clearActiveTest()
                     soundHaptics.playSuccess()
+                    let status: TestStatus = prox ? .passed : .warning
                     store.updateResult(
                         .fakeCall,
-                        status: prox ? .passed : .warning,
+                        status: status,
                         summaryAR: prox ? "المكالمة الوهمية ناجحة (سماعة + مايك + Proximity)" : "السماعة والمايك عملا (بدون استجابة Proximity)",
                         summaryEN: prox ? "Fake Call OK (Receiver + Mic + Proximity)" : "Receiver & Mic OK (No Proximity hit)"
+                    )
+                    store.presentExplanation(
+                        testID: .fakeCall,
+                        status: status,
+                        readingText: "Receiver + Mic OK | Proximity: \(prox ? "Triggered" : "Not Triggered")",
+                        whyAR: "تم اختبار السماعة العلوية وتسجيل 3 ثواني بالمايك وإعادة تشغيلها مع مراقبة حساس الأذن.",
+                        whyEN: "Tested earpiece receiver, recorded 3s via bottom mic, played back, and monitored proximity.",
+                        meaningAR: prox ? "منظومة المكالمات كاملة سليمة وجاهزة." : "السماعة والمايك يعملان، لكن تأكد من تقريب الأذن أثناء الاختبار.",
+                        meaningEN: prox ? "Full call audio & proximity system is healthy." : "Audio works; ensure ear/hand covered top sensor during test."
                     )
                     break
                 }
@@ -142,8 +157,12 @@ final class AudioProViewModel: ObservableObject {
     }
 
     // MARK: - 2. Earpiece Endurance Test (15s Continuous Varying Tone)
-    func startEarpieceEnduranceTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+    func startEarpieceEnduranceTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
         cleanupAll()
+        store.startActiveTest(title: InspectionTestID.earpieceEndurance.title(isArabic: isArabic)) { [weak self] in
+            self?.cleanupAll()
+        }
         isEarpieceRunning = true
         soundHaptics.playTap()
 
@@ -164,12 +183,22 @@ final class AudioProViewModel: ObservableObject {
                 earpieceRemaining = String(format: "00:%02d", Int(ceil(rem)))
                 if rem <= 0 {
                     cleanupAll()
+                    store.clearActiveTest()
                     soundHaptics.playSuccess()
                     store.updateResult(
                         .earpieceEndurance,
                         status: .passed,
                         summaryAR: "تحمّل السماعة العلوية 15ث بدون تقطيع",
                         summaryEN: "15s Earpiece endurance completed"
+                    )
+                    store.presentExplanation(
+                        testID: .earpieceEndurance,
+                        status: .passed,
+                        readingText: "15s Continuous Earpiece Tone",
+                        whyAR: "تم تشغيل نغمة متغيرة متصلة لمدة 15 ثانية على السماعة العلوية.",
+                        whyEN: "Ran continuous varying tone on earpiece for 15 seconds.",
+                        meaningAR: "إذا لم تسمع تقطيعاً أو خروشة أثناء هز الجهاز ففلاتة السماعة العلوية سليمة.",
+                        meaningEN: "If no crackling or cutout occurred while shaking, earpiece flex is solid."
                     )
                     break
                 }
@@ -180,7 +209,11 @@ final class AudioProViewModel: ObservableObject {
 
     // MARK: - 3. Bottom Speaker & Stereo + Frequency Sweep (200Hz-6000Hz) + Acoustic Loopback dB
     func startStereoSweepTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
         cleanupAll()
+        store.startActiveTest(title: InspectionTestID.speakerStereoSweep.title(isArabic: isArabic)) { [weak self] in
+            self?.cleanupAll()
+        }
         isStereoSweepRunning = true
         soundHaptics.playTap()
 
@@ -215,7 +248,9 @@ final class AudioProViewModel: ObservableObject {
                 if rem <= 0 {
                     let dbStr = String(format: "%.1f", peakDB)
                     cleanupAll()
-                    if peakDB > -40 {
+                    store.clearActiveTest()
+                    let status: TestStatus = peakDB > -40 ? .passed : .warning
+                    if status == .passed {
                         soundHaptics.playSuccess()
                         store.updateResult(
                             .speakerStereoSweep,
@@ -232,6 +267,19 @@ final class AudioProViewModel: ObservableObject {
                             summaryEN: "Low Acoustic Loopback (\(dbStr) dB)"
                         )
                     }
+                    store.presentExplanation(
+                        testID: .speakerStereoSweep,
+                        status: status,
+                        readingText: "Peak Acoustic Loopback: \(dbStr) dB",
+                        whyAR: "تم تشغيل قناة اليسار ثم اليمين ثم مسح ترددي 200-6000Hz وقياس شدة الصوت بالمايك.",
+                        whyEN: "Played Left/Right stereo channels and 200-6000Hz sweep while measuring mic dB.",
+                        meaningAR: status == .passed
+                            ? "السماعات الخارجية والستيريو تعمل بقوة ونقاء طبيعي."
+                            : "شدة الصوت المقاسة منخفضة؛ افحص شبك السماعة من الأتربة أو مستوى صوت الجهاز.",
+                        meaningEN: status == .passed
+                            ? "Stereo speakers and frequency response are strong and clear."
+                            : "Measured dB is low; check speaker mesh for dust or raise device volume."
+                    )
                     break
                 }
                 try? await Task.sleep(nanoseconds: 250_000_000)
@@ -240,8 +288,12 @@ final class AudioProViewModel: ObservableObject {
     }
 
     // MARK: - 4. Individual Microphones Test (Bottom / Front / Rear)
-    func startMicTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+    func startMicTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
         cleanupAll()
+        store.startActiveTest(title: InspectionTestID.microphones.title(isArabic: isArabic)) { [weak self] in
+            self?.cleanupAll()
+        }
         isMicTestRunning = true
         soundHaptics.playTap()
 
@@ -281,7 +333,9 @@ final class AudioProViewModel: ObservableObject {
                 if rem <= 0 {
                     let dbStr = String(format: "%.1f", peakDB)
                     cleanupAll()
-                    if peakDB > -45 {
+                    store.clearActiveTest()
+                    let status: TestStatus = peakDB > -45 ? .passed : .warning
+                    if status == .passed {
                         soundHaptics.playSuccess()
                         store.updateResult(
                             .microphones,
@@ -290,14 +344,27 @@ final class AudioProViewModel: ObservableObject {
                             summaryEN: "\(micName) Mic OK (\(dbStr) dB)"
                         )
                     } else {
-                        soundHaptics.playFail()
+                        soundHaptics.playWarning()
                         store.updateResult(
                             .microphones,
-                            status: .failed,
-                            summaryAR: "إشارة ضعيفة في مايك \(micName) (\(dbStr) dB)",
-                            summaryEN: "Weak \(micName) Mic (\(dbStr) dB)"
+                            status: .warning,
+                            summaryAR: "لم يُرصد صوت واضح في مايك \(micName) (\(dbStr) dB)",
+                            summaryEN: "Quiet input on \(micName) Mic (\(dbStr) dB)"
                         )
                     }
+                    store.presentExplanation(
+                        testID: .microphones,
+                        status: status,
+                        readingText: "\(micName) Mic Peak: \(dbStr) dB",
+                        whyAR: "تم توجيه الالتقاط لمايك (\(micName)) وقياس شدة الصوت الملتقط لمدة 5 ثواني.",
+                        whyEN: "Routed input to \(micName) microphone and measured peak dB over 5 seconds.",
+                        meaningAR: status == .passed
+                            ? "المايكروفون المختبر يلتقط الصوت بوضوح."
+                            : "الإشارة منخفضة؛ تأكد من التحدث بالقرب من المايك أو نظافة الفتحة.",
+                        meaningEN: status == .passed
+                            ? "Selected microphone captures audio clearly."
+                            : "Low input level; speak closer to the mic or inspect mesh for dust."
+                    )
                     break
                 }
                 try? await Task.sleep(nanoseconds: 250_000_000)

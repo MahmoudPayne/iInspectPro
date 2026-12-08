@@ -31,10 +31,11 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
     private var locationManager: CLLocationManager?
     private var gpsTask: Task<Void, Never>?
 
-    // 4. Barometer
+    // 4. Barometer Baseline ΔP
     @Published var isBarometerRunning = false
     @Published var barometerRemaining = "00:08"
-    @Published var pressureDeltaKPa: Double = 0
+    @Published var barometerInstruction = ""
+    @Published var pressureDeltaHPa: Double = 0
     private let altimeter = CMAltimeter()
     private var baroTask: Task<Void, Never>?
 
@@ -48,6 +49,7 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
     private var buttonsTask: Task<Void, Never>?
 
     // 6. NFC & Biometrics & MDM
+    @Published var nfcHardwareAvailable = NFCNDEFReaderSession.readingAvailable
     @Published var nfcStatusMessage = ""
     @Published var mdmCleanConfirmed = false
     @Published var icloudCleanConfirmed = false
@@ -75,8 +77,12 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
         isButtonsRunning = false
     }
 
-    // MARK: - 1. Wi-Fi Near vs Far Test (5s each stage)
-    func runWifiStage(isNear: Bool, store: InspectionStore, soundHaptics: SoundHapticsManager) {
+    // MARK: - 1. Wi-Fi Near vs Far Test (2-Step: Near 1m then Far 5-7m)
+    func runWifiStage(isNear: Bool, store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
+        store.startActiveTest(title: InspectionTestID.wifiAntenna.title(isArabic: isArabic)) { [weak self] in
+            self?.isWifiTesting = false
+        }
         isWifiTesting = true
         soundHaptics.playTap()
         let start = Date()
@@ -85,6 +91,10 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
             var latencies: [Double] = []
             var failures = 0
             for _ in 0..<5 {
+                if !isWifiTesting {
+                    store.clearActiveTest()
+                    return
+                }
                 let t0 = CFAbsoluteTimeGetCurrent()
                 if let url = URL(string: "https://captive.apple.com/hotspot-detect.html") {
                     var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 2.5)
@@ -102,6 +112,7 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
                 try? await Task.sleep(nanoseconds: 350_000_000)
             }
 
+            store.clearActiveTest()
             isWifiTesting = false
             wifiRemaining = "00:00"
             let avgPing = latencies.isEmpty ? 999 : Int(latencies.reduce(0, +) / Double(latencies.count))
@@ -111,33 +122,57 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
 
             if isNear {
                 wifiNearSummary = summary
-            } else {
-                wifiFarSummary = summary
-            }
-
-            if !latencies.isEmpty && lossPct <= 20 {
-                soundHaptics.playSuccess()
+                soundHaptics.playTap()
                 store.updateResult(
                     .wifiAntenna,
-                    status: .passed,
-                    summaryAR: "الوايفاي سليم (\(summary))",
-                    summaryEN: "Wi-Fi OK (\(summary))"
+                    status: .warning,
+                    summaryAR: "قيد الاستكمال (الخطوة 1/2: \(summary)) — أكمل فحص البُعد 6م",
+                    summaryEN: "In Progress (Step 1/2: \(summary)) — Run Far 6m check"
                 )
             } else {
-                soundHaptics.playFail()
-                store.updateResult(
-                    .wifiAntenna,
-                    status: .failed,
-                    summaryAR: "ضعف أو فقدان إشارة الوايفاي (\(summary))",
-                    summaryEN: "Wi-Fi Weak/Loss (\(summary))"
+                wifiFarSummary = summary
+                let status: TestStatus = (!latencies.isEmpty && lossPct <= 20) ? .passed : .failed
+                if status == .passed {
+                    soundHaptics.playSuccess()
+                    store.updateResult(
+                        .wifiAntenna,
+                        status: .passed,
+                        summaryAR: "الوايفاي سليم قريب وبعيد (\(summary))",
+                        summaryEN: "Wi-Fi OK Near & Far (\(summary))"
+                    )
+                } else {
+                    soundHaptics.playFail()
+                    store.updateResult(
+                        .wifiAntenna,
+                        status: .failed,
+                        summaryAR: "ضعف إشارة الوايفاي عن بُعد (\(summary))",
+                        summaryEN: "Wi-Fi Weak at Range (\(summary))"
+                    )
+                }
+                store.presentExplanation(
+                    testID: .wifiAntenna,
+                    status: status,
+                    readingText: "Near: \(wifiNearSummary) | Far: \(summary)",
+                    whyAR: "تم قياس زمن الاستجابة وفقدان الحزم (Packet Loss) بالقرب من الراوتر ثم على بُعد 5-7 أمتار.",
+                    whyEN: "Measured Wi-Fi ping, jitter, and packet loss near router (1m) and at range (5-7m).",
+                    meaningAR: status == .passed
+                        ? "أنتنة الوايفاي تستقبل الإشارة بقوة وثبات حتى مع البُعد."
+                        : "الإشارة تضعف أو تفصل عند البُعد؛ احتمال تلف في كابل أو أنتنة الوايفاي.",
+                    meaningEN: status == .passed
+                        ? "Wi-Fi antenna maintains strong stable signal at range."
+                        : "Signal degrades at range; possible Wi-Fi antenna/flex fault."
                 )
             }
         }
     }
 
     // MARK: - 2. Bluetooth BLE RSSI (10s)
-    func startBLETest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+    func startBLETest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
         bleTask?.cancel()
+        store.startActiveTest(title: InspectionTestID.bluetoothRSSI.title(isArabic: isArabic)) { [weak self] in
+            self?.cleanupAll()
+        }
         isBLERunning = true
         bestBLERSSI = nil
         bleDeviceName = ""
@@ -153,7 +188,9 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
                 bleRemaining = String(format: "00:%02d", Int(ceil(rem)))
                 if rem <= 0 {
                     centralManager?.stopScan()
+                    store.clearActiveTest()
                     isBLERunning = false
+                    let status: TestStatus = bestBLERSSI != nil ? .passed : .warning
                     if let rssi = bestBLERSSI {
                         soundHaptics.playSuccess()
                         store.updateResult(
@@ -171,6 +208,15 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
                             summaryEN: "No nearby BLE devices or BT off"
                         )
                     }
+                    store.presentExplanation(
+                        testID: .bluetoothRSSI,
+                        status: status,
+                        readingText: bestBLERSSI != nil ? "Best RSSI: \(bestBLERSSI!) dBm (\(bleDeviceName))" : "No BLE devices found",
+                        whyAR: "تم مسح إشارات البلوتوث القريبة لمدة 10 ثواني لقياس حساسية الاستقبال.",
+                        whyEN: "Scanned nearby BLE advertisements for 10 seconds to measure antenna sensitivity.",
+                        meaningAR: status == .passed ? "أنتنة البلوتوث تستقبل الإشارات بشكل طبيعي." : "تأكد من تفعيل البلوتوث ووجود جهاز قريب.",
+                        meaningEN: status == .passed ? "Bluetooth antenna receives signals normally." : "Ensure Bluetooth is enabled and a BLE device is nearby."
+                    )
                     break
                 }
                 try? await Task.sleep(nanoseconds: 250_000_000)
@@ -202,8 +248,12 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
     }
 
     // MARK: - 3. GPS Antenna (10s)
-    func startGPSTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+    func startGPSTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
         gpsTask?.cancel()
+        store.startActiveTest(title: InspectionTestID.gpsAntenna.title(isArabic: isArabic)) { [weak self] in
+            self?.cleanupAll()
+        }
         isGPSRunning = true
         gpsAccuracyMeters = nil
         soundHaptics.playTap()
@@ -223,17 +273,21 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
                 gpsRemaining = String(format: "00:%02d", Int(ceil(rem)))
                 if rem <= 0 {
                     mgr.stopUpdatingLocation()
+                    store.clearActiveTest()
                     isGPSRunning = false
+                    let status: TestStatus
                     if let acc = gpsAccuracyMeters {
+                        status = acc <= 35 ? .passed : .warning
                         let accStr = String(format: "%.1f", acc)
                         soundHaptics.playSuccess()
                         store.updateResult(
                             .gpsAntenna,
-                            status: acc <= 35 ? .passed : .warning,
+                            status: status,
                             summaryAR: "GPS متصل (دقة ±\(accStr) متر)",
                             summaryEN: "GPS Locked (±\(accStr)m accuracy)"
                         )
                     } else {
+                        status = .warning
                         soundHaptics.playWarning()
                         store.updateResult(
                             .gpsAntenna,
@@ -242,6 +296,15 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
                             summaryEN: "No GPS fix (try near window)"
                         )
                     }
+                    store.presentExplanation(
+                        testID: .gpsAntenna,
+                        status: status,
+                        readingText: gpsAccuracyMeters != nil ? String(format: "Accuracy: ±%.1f m", gpsAccuracyMeters!) : "No GPS Fix",
+                        whyAR: "تم طلب تحديد الموقع الدقيق عبر الأقمار الصناعية لمدة 10 ثواني.",
+                        whyEN: "Requested high-accuracy GPS fix for 10 seconds.",
+                        meaningAR: status == .passed ? "أنتنة الـ GPS تلتقط الموقع بدقة عالية." : "الإشارة ضعيفة داخل المحل؛ جرّب عند الباب أو النافذة.",
+                        meaningEN: status == .passed ? "GPS antenna locks accurately." : "Weak indoor GPS; test near a window or doorway."
+                    )
                     break
                 }
                 try? await Task.sleep(nanoseconds: 250_000_000)
@@ -257,34 +320,54 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
         }
     }
 
-    // MARK: - 4. CoreNFC & Wireless Check (Safe for LiveContainer)
-    func checkNFCAvailability(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
-        soundHaptics.playTap()
-        if NFCNDEFReaderSession.readingAvailable {
-            nfcStatusMessage = isArabic ? "هاردوير NFC متاح وجاهز" : "NFC Hardware Available"
+    // MARK: - 4. CoreNFC & Shortcuts Quick Check
+    func openShortcutsApp() {
+        if let url = URL(string: "shortcuts://") {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    func markNFCResult(passed: Bool, store: InspectionStore, soundHaptics: SoundHapticsManager) {
+        if passed {
             soundHaptics.playSuccess()
             store.updateResult(
                 .wirelessNFC,
                 status: .passed,
-                summaryAR: "NFC متاح + جاهز لاختبار الشحن اللاسلكي",
-                summaryEN: "CoreNFC Available + Wireless Ready"
+                summaryAR: "الـ NFC والشحن اللاسلكي يعملان بنجاح",
+                summaryEN: "NFC & Wireless Charging Working"
+            )
+            store.presentExplanation(
+                testID: .wirelessNFC,
+                status: .passed,
+                readingText: "NFC Confirmed Working",
+                whyAR: "تم التحقق من استجابة قارئ NFC مع بطاقة أو هاتف قريب.",
+                whyEN: "NFC reader response verified with nearby tag/card.",
+                meaningAR: "ملف الـ NFC والشحن اللاسلكي في الظهر سليمان.",
+                meaningEN: "NFC coil and wireless charging back flex are working."
             )
         } else {
-            nfcStatusMessage = isArabic
-                ? "مقيد داخل LiveContainer (بدون Entitlements) — اختبر الدفع/الشحن يدوياً"
-                : "Restricted inside LiveContainer (No NFC Entitlement) — verify manually"
-            soundHaptics.playWarning()
+            soundHaptics.playFail()
             store.updateResult(
                 .wirelessNFC,
-                status: .warning,
-                summaryAR: "NFC مقيد بالـ Sandbox (LiveContainer) — فحص يدوي",
-                summaryEN: "NFC Sandbox-restricted (LiveContainer)"
+                status: .failed,
+                summaryAR: "الـ NFC فاصل / لا يستجيب",
+                summaryEN: "NFC Not Responding"
+            )
+            store.presentExplanation(
+                testID: .wirelessNFC,
+                status: .failed,
+                readingText: "NFC Failed",
+                whyAR: "لم يستجب قارئ NFC عند تقريب البطاقة.",
+                whyEN: "NFC reader did not respond to nearby tag.",
+                meaningAR: "احتمال قطع في فلاتة الـ NFC أو تغيير الظهر بقطع غير أصلية.",
+                meaningEN: "Possible NFC antenna flex damage or aftermarket back glass."
             )
         }
     }
 
-    // MARK: - 5. Barometer Seal Indicator (8s)
-    func startBarometerTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+    // MARK: - 5. Barometer Baseline ΔP Seal Indicator (8s: 2s Baseline + 6s Squeeze)
+    func startBarometerTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
         baroTask?.cancel()
         guard CMAltimeter.isRelativeAltitudeAvailable() else {
             soundHaptics.playWarning()
@@ -297,36 +380,100 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
             return
         }
 
+        store.startActiveTest(title: InspectionTestID.barometerSeal.title(isArabic: isArabic)) { [weak self] in
+            self?.cleanupAll()
+        }
         isBarometerRunning = true
-        pressureDeltaKPa = 0
-        var minP: Double?
+        pressureDeltaHPa = 0
+        barometerInstruction = isArabic
+            ? "الخطوة 1 من 2: ثبّت الجهاز بدون لمس لقياس ضغط الأساس..."
+            : "Step 1 of 2: Hold device steady to measure baseline pressure..."
+
+        var baselineSamples: [Double] = []
+        var baselineP: Double?
         var maxP: Double?
+        let start = Date()
         soundHaptics.playTap()
 
         altimeter.startRelativeAltitudeUpdates(to: .main) { [weak self] data, _ in
             guard let self, let data else { return }
-            let p = data.pressure.doubleValue
-            minP = min(minP ?? p, p)
-            maxP = max(maxP ?? p, p)
-            self.pressureDeltaKPa = (maxP ?? p) - (minP ?? p)
+            let pHPa = data.pressure.doubleValue * 10.0 // kPa -> hPa
+            let elapsed = Date().timeIntervalSince(start)
+            if elapsed < 2.0 {
+                baselineSamples.append(pHPa)
+            } else {
+                if baselineP == nil && !baselineSamples.isEmpty {
+                    baselineP = baselineSamples.reduce(0, +) / Double(baselineSamples.count)
+                }
+                if let base = baselineP {
+                    maxP = max(maxP ?? base, pHPa)
+                    self.pressureDeltaHPa = max(0, (maxP ?? base) - base)
+                }
+            }
         }
 
         let total = 8.0
-        let start = Date()
         baroTask = Task {
             while !Task.isCancelled {
-                let rem = max(0, total - Date().timeIntervalSince(start))
+                let elapsed = Date().timeIntervalSince(start)
+                let rem = max(0, total - elapsed)
                 barometerRemaining = String(format: "00:%02d", Int(ceil(rem)))
+
+                if elapsed >= 2.0 {
+                    barometerInstruction = isArabic
+                        ? "الخطوة 2 من 2: تأكد من غلق درج الشريحة واضغط ضغطة متوسطة في منتصف الشاشة لمدة 3 ثواني"
+                        : "Step 2 of 2: Ensure SIM tray is closed & press firmly on screen center for 3s"
+                }
+
                 if rem <= 0 {
                     altimeter.stopRelativeAltitudeUpdates()
+                    store.clearActiveTest()
                     isBarometerRunning = false
-                    let delta = String(format: "%.4f", pressureDeltaKPa)
-                    soundHaptics.playSuccess()
-                    store.updateResult(
-                        .barometerSeal,
-                        status: .passed,
-                        summaryAR: "تغير الضغط: \(delta) kPa (مؤشر تقريبي للعزل)",
-                        summaryEN: "Pressure delta: \(delta) kPa (Approx seal indicator)"
+                    let delta = pressureDeltaHPa
+                    let deltaStr = String(format: "%.2f", delta)
+
+                    let status: TestStatus
+                    if delta >= 0.8 {
+                        status = .passed
+                        soundHaptics.playSuccess()
+                        store.updateResult(
+                            .barometerSeal,
+                            status: .passed,
+                            summaryAR: "عزل ضغط سليم (ΔP = \(deltaStr) hPa)",
+                            summaryEN: "Good Pressure Seal (ΔP = \(deltaStr) hPa)"
+                        )
+                    } else if delta >= 0.3 {
+                        status = .warning
+                        soundHaptics.playWarning()
+                        store.updateResult(
+                            .barometerSeal,
+                            status: .warning,
+                            summaryAR: "عزل ضغط جزئي (ΔP = \(deltaStr) hPa)",
+                            summaryEN: "Partial Seal (ΔP = \(deltaStr) hPa)"
+                        )
+                    } else {
+                        status = .warning
+                        soundHaptics.playWarning()
+                        store.updateResult(
+                            .barometerSeal,
+                            status: .warning,
+                            summaryAR: "لا يوجد عزل هوائي ملحوظ (ΔP = \(deltaStr) hPa)",
+                            summaryEN: "No noticeable air seal (ΔP = \(deltaStr) hPa)"
+                        )
+                    }
+
+                    store.presentExplanation(
+                        testID: .barometerSeal,
+                        status: status,
+                        readingText: "ΔP = \(deltaStr) hPa",
+                        whyAR: "تم قياس ضغط الأساس (Baseline) أول ثانيتين ثم حساب فرق الضغط (ΔP) أثناء الضغط على منتصف الشاشة.",
+                        whyEN: "Measured 2s baseline pressure then calculated ΔP (hPa) during center screen press.",
+                        meaningAR: delta >= 0.8
+                            ? "ارتفاع الضغط ≥ 0.8 hPa يدل على تماسك لاصق الشاشة/العزل الهوائي (مؤشر تقريبي فقط)."
+                            : "انخفاض فرق الضغط (< 0.3 hPa) قد يشير لفتح الجهاز سابقاً أو ضعف لاصق الشاشة (مؤشر تقريبي).",
+                        meaningEN: delta >= 0.8
+                            ? "ΔP ≥ 0.8 hPa indicates intact internal air seal (approximate indicator only)."
+                            : "Low ΔP (< 0.3 hPa) may indicate prior opening or worn adhesive seal (approximate)."
                     )
                     break
                 }
@@ -336,8 +483,12 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
     }
 
     // MARK: - 6. Volume Buttons, 4-Way Orientation & Taptic (10s)
-    func startButtonsAndOrientationTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+    func startButtonsAndOrientationTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
         buttonsTask?.cancel()
+        store.startActiveTest(title: InspectionTestID.buttonsAndSensors.title(isArabic: isArabic)) { [weak self] in
+            self?.cleanupAll()
+        }
         isButtonsRunning = true
         volumeChangedDetected = false
         orientationsDetected = [UIDevice.current.orientation]
@@ -381,10 +532,12 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
                         NotificationCenter.default.removeObserver(obs)
                         orientationObserver = nil
                     }
+                    store.clearActiveTest()
                     isButtonsRunning = false
                     let volOK = volumeChangedDetected
                     let oriCount = orientationsDetected.count
-                    if volOK {
+                    let status: TestStatus = volOK ? .passed : .warning
+                    if status == .passed {
                         soundHaptics.playSuccess()
                         store.updateResult(
                             .buttonsAndSensors,
@@ -401,6 +554,15 @@ final class AntennaSensorsViewModel: NSObject, ObservableObject, CBCentralManage
                             summaryEN: "No volume press | \(oriCount) orientations"
                         )
                     }
+                    store.presentExplanation(
+                        testID: .buttonsAndSensors,
+                        status: status,
+                        readingText: "Volume: \(volOK ? "OK" : "Untriggered") | Orientations: \(oriCount)",
+                        whyAR: "تمت مراقبة أزرار الصوت وحساس الجيروسكوب/الدوران لمدة 10 ثواني.",
+                        whyEN: "Monitored volume buttons and device orientation sensor for 10 seconds.",
+                        meaningAR: status == .passed ? "الأزرار وحساس الدوران يستجيبان بشكل طبيعي." : "اضغط أزرار الصوت وقم بتدوير الجهاز أثناء الاختبار.",
+                        meaningEN: status == .passed ? "Buttons and orientation sensors respond properly." : "Press volume keys and rotate device during the 10s window."
+                    )
                     break
                 }
                 try? await Task.sleep(nanoseconds: 250_000_000)

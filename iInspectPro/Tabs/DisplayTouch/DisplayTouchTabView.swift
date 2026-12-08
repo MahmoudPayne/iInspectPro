@@ -26,6 +26,7 @@ struct DisplayTouchTabView: View {
         .background(ProTheme.backgroundGradient.ignoresSafeArea())
         .onDisappear {
             vm.cleanupAll()
+            store.clearActiveTest()
         }
         .fullScreenCover(isPresented: $showLockScreenSheet) {
             LockScreenHapticSheet()
@@ -96,12 +97,12 @@ struct DisplayTouchTabView: View {
             }
 
             Button {
-                vm.startRefreshRateTest(store: store, soundHaptics: soundHaptics)
+                vm.startRefreshRateTest(store: store, soundHaptics: soundHaptics, isArabic: l10n.isArabic)
             } label: {
                 Text(vm.isMeasuringHz ? l10n.t("جاري القياس...", "Measuring...") : l10n.t("فحص التردد (5 ثواني)", "Measure Hz (5s)"))
             }
             .buttonStyle(ProPrimaryButtonStyle(color: ProTheme.accent))
-            .disabled(vm.isMeasuringHz)
+            .disabled(store.isAnyTestRunning)
         }
         .proCard(borderColor: vm.hzWarningAlert ? ProTheme.danger : ProTheme.border)
     }
@@ -223,15 +224,22 @@ struct DisplayTouchTabView: View {
             }
 
             if vm.isProximityRunning {
-                HStack {
-                    Text(vm.proximityRemainingText)
-                        .font(.title3.monospacedDigit().bold())
-                        .foregroundColor(ProTheme.accent)
-                    Spacer()
-                    Text("\(l10n.t("مرر يدك أعلى الشاشة", "Cover top sensor")): \(vm.proximityTriggeredCount)")
-                        .font(.caption)
-                        .foregroundColor(ProTheme.textSecondary)
-                        .arabicSafeText()
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(vm.proximityRemainingText)
+                            .font(.title3.monospacedDigit().bold())
+                            .foregroundColor(ProTheme.accent)
+                        Spacer()
+                        Text("\(l10n.t("الاستجابات", "Triggers")): \(vm.proximityTriggeredCount)")
+                            .font(.caption.bold())
+                            .foregroundColor(ProTheme.neonCyan)
+                    }
+                    Text(vm.proximityTriggeredCount == 0
+                         ? l10n.t("الخطوة 1 من 2: قرّب يدك أعلى الشاشة (عند السماعة العلوية)", "Step 1 of 2: Cover top earpiece sensor with your hand")
+                         : l10n.t("الخطوة 2 من 2: أبعد يدك الآن (تم التقاط الإشارة بنجاح)", "Step 2 of 2: Remove hand now (Signal detected)"))
+                    .font(.caption)
+                    .foregroundColor(ProTheme.textSecondary)
+                    .arabicSafeText()
                 }
             } else {
                 Text(l10n.isArabic ? store.record(for: .proximitySensor).summaryAR : store.record(for: .proximitySensor).summaryEN)
@@ -243,13 +251,15 @@ struct DisplayTouchTabView: View {
             Button {
                 if vm.isProximityRunning {
                     vm.stopProximity()
+                    store.clearActiveTest()
                 } else {
-                    vm.startProximityTest(store: store, soundHaptics: soundHaptics)
+                    vm.startProximityTest(store: store, soundHaptics: soundHaptics, isArabic: l10n.isArabic)
                 }
             } label: {
                 Text(vm.isProximityRunning ? l10n.t("إيقاف", "Stop") : l10n.t("بدء اختبار حساس المكالمات", "Start Proximity Test"))
             }
             .buttonStyle(ProPrimaryButtonStyle(color: vm.isProximityRunning ? ProTheme.danger : ProTheme.accent))
+            .disabled(store.isAnyTestRunning && !vm.isProximityRunning)
         }
         .proCard()
     }

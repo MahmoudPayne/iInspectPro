@@ -40,9 +40,13 @@ final class DisplayTouchViewModel: ObservableObject {
     }
 
     // MARK: - 1. Refresh Rate (CADisplayLink with ProMotion Range, 5s Auto-Timer)
-    func startRefreshRateTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+    func startRefreshRateTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
         stopDisplayLink()
         hzTimerTask?.cancel()
+        store.startActiveTest(title: InspectionTestID.refreshRate.title(isArabic: isArabic)) { [weak self] in
+            self?.cleanupAll()
+        }
 
         isMeasuringHz = true
         hzWarningAlert = false
@@ -100,6 +104,7 @@ final class DisplayTouchViewModel: ObservableObject {
 
     private func finishRefreshRateTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
         stopDisplayLink()
+        store.clearActiveTest()
         isMeasuringHz = false
         hzRemainingText = "00:00"
 
@@ -112,8 +117,10 @@ final class DisplayTouchViewModel: ObservableObject {
         let expectedHz = store.detectedSpec?.refreshRateHz ?? screenMaxFPS
         let isPro = expectedHz >= 120
 
+        let finalStatus: TestStatus
         if isPro {
             if peak >= 110 {
+                finalStatus = .passed
                 hzWarningAlert = false
                 soundHaptics.playSuccess()
                 store.updateResult(
@@ -123,6 +130,7 @@ final class DisplayTouchViewModel: ObservableObject {
                     summaryEN: "ProMotion OK: Peak \(peak)Hz | Avg \(avg)Hz (Max \(screenMaxFPS)Hz)"
                 )
             } else {
+                finalStatus = .failed
                 hzWarningAlert = true
                 soundHaptics.playFail()
                 store.updateResult(
@@ -134,6 +142,7 @@ final class DisplayTouchViewModel: ObservableObject {
             }
         } else {
             if peak >= 55 {
+                finalStatus = .passed
                 hzWarningAlert = false
                 soundHaptics.playSuccess()
                 store.updateResult(
@@ -143,6 +152,7 @@ final class DisplayTouchViewModel: ObservableObject {
                     summaryEN: "Native OK: Peak \(peak)Hz | Avg \(avg)Hz"
                 )
             } else {
+                finalStatus = .failed
                 hzWarningAlert = true
                 soundHaptics.playFail()
                 store.updateResult(
@@ -153,6 +163,20 @@ final class DisplayTouchViewModel: ObservableObject {
                 )
             }
         }
+
+        store.presentExplanation(
+            testID: .refreshRate,
+            status: finalStatus,
+            readingText: "Peak: \(peak) Hz | Avg: \(avg) Hz (Native: \(expectedHz) Hz)",
+            whyAR: "تم قياس معدل تحديث الإطارات الفعلي عبر CADisplayLink مع عنصر متحرك لإجبار ProMotion على أقصى تردد.",
+            whyEN: "Measured actual frame rate via CADisplayLink with active motion to trigger ProMotion peak refresh.",
+            meaningAR: finalStatus == .passed
+                ? "تردد الشاشة مطابق للمواصفات الأصلية (شاشة أصلية)."
+                : "الشاشة لم تصل لتردد 120Hz؛ احتمال كبير أن الشاشة متغيرة لشاشة تجارية 60Hz.",
+            meaningEN: finalStatus == .passed
+                ? "Refresh rate matches native Apple hardware specs."
+                : "Display failed to reach 120Hz; high likelihood of an aftermarket 60Hz replacement panel."
+        )
     }
 
     private func stopDisplayLink() {
@@ -176,8 +200,12 @@ final class DisplayTouchViewModel: ObservableObject {
     }
 
     // MARK: - 3. Proximity Sensor (10s Auto-Timer)
-    func startProximityTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+    func startProximityTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
         stopProximity()
+        store.startActiveTest(title: InspectionTestID.proximitySensor.title(isArabic: isArabic)) { [weak self] in
+            self?.stopProximity()
+        }
         isProximityRunning = true
         proximityTriggeredCount = 0
         UIDevice.current.isProximityMonitoringEnabled = true
@@ -216,9 +244,11 @@ final class DisplayTouchViewModel: ObservableObject {
     private func finishProximityTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
         let count = proximityTriggeredCount
         stopProximity()
+        store.clearActiveTest()
         proximityRemainingText = "00:00"
 
-        if count > 0 {
+        let status: TestStatus = count > 0 ? .passed : .failed
+        if status == .passed {
             soundHaptics.playSuccess()
             store.updateResult(
                 .proximitySensor,
@@ -235,6 +265,20 @@ final class DisplayTouchViewModel: ObservableObject {
                 summaryEN: "No proximity trigger detected in 10s"
             )
         }
+
+        store.presentExplanation(
+            testID: .proximitySensor,
+            status: status,
+            readingText: "Triggers: \(count)",
+            whyAR: "تم تفعيل مراقبة حساس التقارب أعلى الشاشة لمدة 10 ثواني.",
+            whyEN: "Monitored top proximity sensor state for 10 seconds.",
+            meaningAR: status == .passed
+                ? "حساس المكالمات يعمل ويغلق الشاشة عند تقريب الأذن بشكل سليم."
+                : "الحساس لم يستجب؛ قد يكون هناك تلف في فلاتة السماعة العلوية أو عائق فوق الحساس.",
+            meaningEN: status == .passed
+                ? "Proximity sensor works properly during calls."
+                : "No sensor response; check earpiece flex or screen protector obstruction."
+        )
     }
 
     func stopProximity() {

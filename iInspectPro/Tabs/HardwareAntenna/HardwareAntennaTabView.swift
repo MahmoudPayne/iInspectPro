@@ -36,6 +36,7 @@ struct HardwareAntennaTabView: View {
             audioVM.cleanupAll()
             cameraVM.cleanupAll()
             antennaVM.cleanupAll()
+            store.clearActiveTest()
         }
     }
 
@@ -66,7 +67,7 @@ struct HardwareAntennaTabView: View {
                     Text(l10n.t("بدء المكالمة الوهمية", "Start Fake Call"))
                 }
                 .buttonStyle(ProPrimaryButtonStyle(color: ProTheme.accent))
-                .disabled(audioVM.isFakeCallRunning)
+                .disabled(store.isAnyTestRunning)
             }.proCard()
 
             // Earpiece Endurance
@@ -83,12 +84,12 @@ struct HardwareAntennaTabView: View {
                     Text(audioVM.earpieceRemaining).font(.title3.monospacedDigit().bold()).foregroundColor(ProTheme.warning)
                 }
                 Button {
-                    audioVM.startEarpieceEnduranceTest(store: store, soundHaptics: soundHaptics)
+                    audioVM.startEarpieceEnduranceTest(store: store, soundHaptics: soundHaptics, isArabic: l10n.isArabic)
                 } label: {
                     Text(l10n.t("بدء اختبار التحمّل", "Start 15s Endurance"))
                 }
                 .buttonStyle(ProSecondaryButtonStyle(color: ProTheme.neonPurple))
-                .disabled(audioVM.isEarpieceRunning)
+                .disabled(store.isAnyTestRunning)
             }.proCard()
 
             // Stereo & Frequency Sweep
@@ -116,7 +117,7 @@ struct HardwareAntennaTabView: View {
                     Text(l10n.t("تشغيل الستيريو والـ Sweep", "Run Stereo & Sweep"))
                 }
                 .buttonStyle(ProPrimaryButtonStyle(color: ProTheme.success))
-                .disabled(audioVM.isStereoSweepRunning)
+                .disabled(store.isAnyTestRunning)
             }.proCard()
 
             // Individual Microphones
@@ -141,12 +142,12 @@ struct HardwareAntennaTabView: View {
                     }
                 }
                 Button {
-                    audioVM.startMicTest(store: store, soundHaptics: soundHaptics)
+                    audioVM.startMicTest(store: store, soundHaptics: soundHaptics, isArabic: l10n.isArabic)
                 } label: {
                     Text(l10n.t("اختبار المايك المحدد (5ث)", "Test Selected Mic (5s)"))
                 }
                 .buttonStyle(ProSecondaryButtonStyle(color: ProTheme.neonCyan))
-                .disabled(audioVM.isMicTestRunning)
+                .disabled(store.isAnyTestRunning)
             }.proCard()
         }
     }
@@ -217,12 +218,12 @@ struct HardwareAntennaTabView: View {
                         .font(.headline.monospacedDigit()).foregroundColor(ProTheme.warning)
                 }
                 Button {
-                    cameraVM.startTorchTest(store: store, soundHaptics: soundHaptics)
+                    cameraVM.startTorchTest(store: store, soundHaptics: soundHaptics, isArabic: l10n.isArabic)
                 } label: {
                     Text(l10n.t("اختبار الفلاش (25→50→100%) خلال 5ث", "Test Flash (25→50→100%) 5s"))
                 }
                 .buttonStyle(ProPrimaryButtonStyle(color: ProTheme.warning))
-                .disabled(cameraVM.isTorchRunning)
+                .disabled(store.isAnyTestRunning)
             }.proCard()
         }
     }
@@ -238,6 +239,13 @@ struct HardwareAntennaTabView: View {
                     Spacer()
                     ProStatusBadge(status: store.record(for: .wifiAntenna).status, isArabic: l10n.isArabic)
                 }
+                Text(
+                    antennaVM.wifiNearSummary.isEmpty
+                        ? l10n.t("الخطوة 1 من 2: قف على بُعد 1 متر من الراوتر واضغط المرحلة 1.", "Step 1 of 2: Stand 1m from router and tap Stage 1.")
+                        : l10n.t("الخطوة 2 من 2: ابتعد 5-7 أمتار عن الراوتر واضغط المرحلة 2.", "Step 2 of 2: Move 5-7m away and tap Stage 2.")
+                )
+                .font(.caption).foregroundColor(ProTheme.textSecondary).arabicSafeText()
+
                 if !antennaVM.wifiNearSummary.isEmpty {
                     Text("1m: \(antennaVM.wifiNearSummary)").font(.caption.monospacedDigit()).foregroundColor(ProTheme.neonCyan)
                 }
@@ -246,12 +254,12 @@ struct HardwareAntennaTabView: View {
                 }
                 HStack(spacing: 10) {
                     Button(l10n.t("مرحلة 1: قريب (1م)", "Stage 1: Near (1m)")) {
-                        antennaVM.runWifiStage(isNear: true, store: store, soundHaptics: soundHaptics)
-                    }.buttonStyle(ProPrimaryButtonStyle(color: ProTheme.accent)).disabled(antennaVM.isWifiTesting)
+                        antennaVM.runWifiStage(isNear: true, store: store, soundHaptics: soundHaptics, isArabic: l10n.isArabic)
+                    }.buttonStyle(ProPrimaryButtonStyle(color: ProTheme.accent)).disabled(store.isAnyTestRunning)
 
                     Button(l10n.t("مرحلة 2: بعيد (6م)", "Stage 2: Far (6m)")) {
-                        antennaVM.runWifiStage(isNear: false, store: store, soundHaptics: soundHaptics)
-                    }.buttonStyle(ProSecondaryButtonStyle(color: ProTheme.neonPurple)).disabled(antennaVM.isWifiTesting)
+                        antennaVM.runWifiStage(isNear: false, store: store, soundHaptics: soundHaptics, isArabic: l10n.isArabic)
+                    }.buttonStyle(ProSecondaryButtonStyle(color: ProTheme.neonPurple)).disabled(store.isAnyTestRunning)
                 }
             }.proCard()
 
@@ -265,37 +273,77 @@ struct HardwareAntennaTabView: View {
                 }
                 HStack(spacing: 10) {
                     Button(antennaVM.isBLERunning ? antennaVM.bleRemaining : l10n.t("فحص BLE (10ث)", "Scan BLE (10s)")) {
-                        antennaVM.startBLETest(store: store, soundHaptics: soundHaptics)
-                    }.buttonStyle(ProPrimaryButtonStyle(color: ProTheme.accent)).disabled(antennaVM.isBLERunning)
+                        antennaVM.startBLETest(store: store, soundHaptics: soundHaptics, isArabic: l10n.isArabic)
+                    }.buttonStyle(ProPrimaryButtonStyle(color: ProTheme.accent)).disabled(store.isAnyTestRunning)
 
                     Button(antennaVM.isGPSRunning ? antennaVM.gpsRemaining : l10n.t("فحص GPS (10ث)", "Test GPS (10s)")) {
-                        antennaVM.startGPSTest(store: store, soundHaptics: soundHaptics)
-                    }.buttonStyle(ProSecondaryButtonStyle(color: ProTheme.success)).disabled(antennaVM.isGPSRunning)
+                        antennaVM.startGPSTest(store: store, soundHaptics: soundHaptics, isArabic: l10n.isArabic)
+                    }.buttonStyle(ProSecondaryButtonStyle(color: ProTheme.success)).disabled(store.isAnyTestRunning)
                 }
             }.proCard()
 
-            // NFC & Barometer
+            // NFC Quick Check Card (Shortcuts-ready, clean shop UX)
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Label(l10n.t("NFC والبارومتر (عزل الضغط)", "NFC & Barometer Seal"), systemImage: "wave.3.right.circle.fill")
+                    Label(l10n.t("فحص الـ NFC السريع", "Quick NFC Check"), systemImage: "wave.3.right.circle.fill")
+                        .font(.headline).foregroundColor(ProTheme.textPrimary).arabicSafeText()
+                    Spacer()
+                    ProStatusBadge(status: store.record(for: .wirelessNFC).status, isArabic: l10n.isArabic)
+                }
+                Text(
+                    l10n.t(
+                        "افتح تطبيق Shortcuts ← Automation ← NFC وقرب أي كارت مترو/فيزا في ثانيتين، ثم سجّل النتيجة رسمياً في التقرير:",
+                        "Open Apple Shortcuts > Automation > NFC and tap any NFC card in 2s, then record the official result:"
+                    )
+                )
+                .font(.caption).foregroundColor(ProTheme.textSecondary).arabicSafeText()
+
+                Button {
+                    soundHaptics.playTap()
+                    antennaVM.openShortcutsApp()
+                } label: {
+                    Label(l10n.t("فتح تطبيق Shortcuts", "Open Shortcuts App"), systemImage: "arrow.up.forward.app.fill")
+                }
+                .buttonStyle(ProSecondaryButtonStyle(color: ProTheme.neonCyan))
+
+                HStack(spacing: 10) {
+                    Button(l10n.t("شغال ✅", "Working ✅")) {
+                        antennaVM.markNFCResult(passed: true, store: store, soundHaptics: soundHaptics)
+                    }.buttonStyle(ProPrimaryButtonStyle(color: ProTheme.success))
+
+                    Button(l10n.t("فاصل ❌", "Failed ❌")) {
+                        antennaVM.markNFCResult(passed: false, store: store, soundHaptics: soundHaptics)
+                    }.buttonStyle(ProSecondaryButtonStyle(color: ProTheme.danger))
+                }
+            }.proCard()
+
+            // Barometer Baseline ΔP
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label(l10n.t("البارومتر وعزل الضغط (ΔP)", "Barometer Seal (ΔP)"), systemImage: "barometer")
                         .font(.headline).foregroundColor(ProTheme.textPrimary).arabicSafeText()
                     Spacer()
                     ProStatusBadge(status: store.record(for: .barometerSeal).status, isArabic: l10n.isArabic)
                 }
-                Text(l10n.t("ملاحظة: البارومتر مؤشر تقريبي لعزل الضغط فقط.", "Note: Barometer is an approximate pressure seal indicator only."))
-                    .font(.caption).foregroundColor(ProTheme.textSecondary).arabicSafeText()
-                if !antennaVM.nfcStatusMessage.isEmpty {
-                    Text(antennaVM.nfcStatusMessage).font(.caption).foregroundColor(ProTheme.warning).arabicSafeText()
+                if antennaVM.isBarometerRunning {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("ΔP: \(String(format: "%.2f", antennaVM.pressureDeltaHPa)) hPa")
+                                .font(.subheadline.monospacedDigit().bold()).foregroundColor(ProTheme.neonCyan)
+                            Spacer()
+                            Text(antennaVM.barometerRemaining).font(.headline.monospacedDigit()).foregroundColor(ProTheme.warning)
+                        }
+                        Text(antennaVM.barometerInstruction)
+                            .font(.caption).foregroundColor(ProTheme.textPrimary).arabicSafeText()
+                    }
+                } else {
+                    Text(l10n.t("مؤشر تقريبي لعزل الضغط فقط (≥ 0.8 hPa = سليم، < 0.3 hPa = لا يوجد عزل ملحوظ).", "Approx seal indicator only (≥ 0.8 hPa = OK, < 0.3 hPa = No noticeable seal)."))
+                        .font(.caption).foregroundColor(ProTheme.textSecondary).arabicSafeText()
                 }
-                HStack(spacing: 10) {
-                    Button(l10n.t("فحص CoreNFC", "Check CoreNFC")) {
-                        antennaVM.checkNFCAvailability(store: store, soundHaptics: soundHaptics, isArabic: l10n.isArabic)
-                    }.buttonStyle(ProSecondaryButtonStyle(color: ProTheme.neonCyan))
 
-                    Button(antennaVM.isBarometerRunning ? antennaVM.barometerRemaining : l10n.t("البارومتر (8ث)", "Barometer (8s)")) {
-                        antennaVM.startBarometerTest(store: store, soundHaptics: soundHaptics)
-                    }.buttonStyle(ProPrimaryButtonStyle(color: ProTheme.accent)).disabled(antennaVM.isBarometerRunning)
-                }
+                Button(antennaVM.isBarometerRunning ? antennaVM.barometerRemaining : l10n.t("بدء فحص البارومتر (8ث)", "Start Barometer (8s)")) {
+                    antennaVM.startBarometerTest(store: store, soundHaptics: soundHaptics, isArabic: l10n.isArabic)
+                }.buttonStyle(ProPrimaryButtonStyle(color: ProTheme.accent)).disabled(store.isAnyTestRunning)
             }.proCard()
         }
     }
@@ -312,8 +360,8 @@ struct HardwareAntennaTabView: View {
                 }
                 HStack(spacing: 10) {
                     Button(antennaVM.isButtonsRunning ? antennaVM.buttonsRemaining : l10n.t("اختبار الأزرار والدوران (10ث)", "Buttons & Orient (10s)")) {
-                        antennaVM.startButtonsAndOrientationTest(store: store, soundHaptics: soundHaptics)
-                    }.buttonStyle(ProPrimaryButtonStyle(color: ProTheme.accent)).disabled(antennaVM.isButtonsRunning)
+                        antennaVM.startButtonsAndOrientationTest(store: store, soundHaptics: soundHaptics, isArabic: l10n.isArabic)
+                    }.buttonStyle(ProPrimaryButtonStyle(color: ProTheme.accent)).disabled(store.isAnyTestRunning)
 
                     Button(l10n.t("نبضة Taptic", "Taptic Pulse")) {
                         soundHaptics.playTick()

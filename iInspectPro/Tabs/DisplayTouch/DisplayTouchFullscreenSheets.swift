@@ -180,6 +180,7 @@ struct LockScreenHapticSheet: View {
 
     private func finishAndDismiss() {
         timerTask?.cancel()
+        let status: TestStatus = (leftCornerMs != nil && rightCornerMs != nil) ? .passed : .failed
         if let l = leftCornerMs, let r = rightCornerMs {
             soundHaptics.playSuccess()
             store.updateResult(
@@ -198,6 +199,19 @@ struct LockScreenHapticSheet: View {
             )
         }
         dismiss()
+        store.presentExplanation(
+            testID: .lockScreenHaptic,
+            status: status,
+            readingText: "Flash: \(leftCornerMs ?? 0)ms | Camera: \(rightCornerMs ?? 0)ms",
+            whyAR: "تم فحص استجابة الضغط المطول في الزاويتين السفليتين للشاشة.",
+            whyEN: "Tested steady 1-second long-press response in bottom screen corners.",
+            meaningAR: status == .passed
+                ? "استجابة Haptic Touch في الزوايا السفلية طبيعية وسريعة."
+                : "ضعف في استجابة الزوايا السفلية؛ تأكد من عدم وجود مشكلة في الديجيتايزر.",
+            meaningEN: status == .passed
+                ? "Bottom corner Haptic Touch response is fast and accurate."
+                : "Corner response incomplete; inspect digitizer sensitivity."
+        )
     }
 }
 
@@ -448,7 +462,8 @@ struct TouchGridSheet: View {
     private func finishAndDismiss() {
         timerTask?.cancel()
         let pct = Int((Double(touchedCells.count) / Double(cols * rows)) * 100.0)
-        if pct >= 95 {
+        let status: TestStatus = pct >= 95 ? .passed : .failed
+        if status == .passed {
             soundHaptics.playSuccess()
             store.updateResult(.touchGrid, status: .passed, summaryAR: "اللمس سليم بنسبة \(pct)%", summaryEN: "Touch grid \(pct)% responsive")
         } else {
@@ -456,6 +471,19 @@ struct TouchGridSheet: View {
             store.updateResult(.touchGrid, status: .failed, summaryAR: "مناطق غير مستجيبة (تغطية \(pct)%)", summaryEN: "Dead touch zones (\(pct)% covered)")
         }
         dismiss()
+        store.presentExplanation(
+            testID: .touchGrid,
+            status: status,
+            readingText: "Coverage: \(pct)% (\(touchedCells.count)/\(cols * rows))",
+            whyAR: "تم مسح شبكة اللمس الكاملة (60 مربعاً) على كامل مساحة الشاشة.",
+            whyEN: "Scanned full 60-cell touch grid across the entire display.",
+            meaningAR: status == .passed
+                ? "الديجيتايزر سليم تماماً ولا توجد خطوط لمس ميتة."
+                : "تغطية اللمس غير مكتملة؛ قد توجد مناطق ميتة في التاتش.",
+            meaningEN: status == .passed
+                ? "Digitizer is 100% responsive with no dead touch lines."
+                : "Incomplete touch coverage; possible dead digitizer zones."
+        )
     }
 }
 
@@ -531,7 +559,8 @@ struct GhostTouchSheet: View {
 
     private func finishAndDismiss() {
         timerTask?.cancel()
-        if ghostPoints.isEmpty {
+        let status: TestStatus = ghostPoints.isEmpty ? .passed : .failed
+        if status == .passed {
             soundHaptics.playSuccess()
             store.updateResult(.ghostTouch, status: .passed, summaryAR: "لا يوجد لمس وهمي (سليمة)", summaryEN: "No Ghost Touch detected")
         } else {
@@ -539,5 +568,18 @@ struct GhostTouchSheet: View {
             store.updateResult(.ghostTouch, status: .failed, summaryAR: "رُصد \(ghostPoints.count) لمسة وهمية!", summaryEN: "Detected \(ghostPoints.count) ghost touches!")
         }
         dismiss()
+        store.presentExplanation(
+            testID: .ghostTouch,
+            status: status,
+            readingText: "Ghost Touches: \(ghostPoints.count)",
+            whyAR: "تمت مراقبة الشاشة دون لمس لمدة 10 ثواني لرصد أي لمسات تلقائية.",
+            whyEN: "Monitored untouched screen for 10 seconds to detect phantom touches.",
+            meaningAR: status == .passed
+                ? "الشاشة مستقرة تماماً وخالية من اللمس الوهمي."
+                : "رُصد لمس وهمي! غالباً الشاشة متغيرة أو بها تلف في فلاتة التاتش.",
+            meaningEN: status == .passed
+                ? "Display is stable with zero ghost touches."
+                : "Ghost touch detected; likely a faulty digitizer or aftermarket screen."
+        )
     }
 }

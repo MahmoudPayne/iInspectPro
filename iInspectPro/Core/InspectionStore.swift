@@ -161,6 +161,17 @@ struct ShopArchiveRecord: Identifiable, Codable {
     let notes: String
 }
 
+struct TestExplanationPayload: Identifiable {
+    let id = UUID()
+    let testID: InspectionTestID
+    let status: TestStatus
+    let readingText: String
+    let whyAR: String
+    let whyEN: String
+    let meaningAR: String
+    let meaningEN: String
+}
+
 @MainActor
 final class InspectionStore: ObservableObject {
     private static let shopNameKey = "iInspectPro.shopName"
@@ -205,6 +216,49 @@ final class InspectionStore: ObservableObject {
     @Published var inspectorNotes: String = ""
     @Published var customerSignatureImage: UIImage?
     @Published var archiveRecords: [ShopArchiveRecord] = []
+
+    // Global Active Test Lock & Explanation Sheet
+    @Published var activeTestTitle: String? = nil
+    private var activeTestStopHandler: (() -> Void)?
+    @Published var activeExplanation: TestExplanationPayload? = nil
+
+    var isAnyTestRunning: Bool { activeTestTitle != nil }
+
+    func startActiveTest(title: String, onStop: @escaping () -> Void) {
+        activeTestTitle = title
+        activeTestStopHandler = onStop
+    }
+
+    func stopCurrentActiveTest() {
+        activeTestStopHandler?()
+        activeTestTitle = nil
+        activeTestStopHandler = nil
+    }
+
+    func clearActiveTest() {
+        activeTestTitle = nil
+        activeTestStopHandler = nil
+    }
+
+    func presentExplanation(
+        testID: InspectionTestID,
+        status: TestStatus,
+        readingText: String,
+        whyAR: String,
+        whyEN: String,
+        meaningAR: String,
+        meaningEN: String
+    ) {
+        activeExplanation = TestExplanationPayload(
+            testID: testID,
+            status: status,
+            readingText: readingText,
+            whyAR: whyAR,
+            whyEN: whyEN,
+            meaningAR: meaningAR,
+            meaningEN: meaningEN
+        )
+    }
 
     init() {
         self.shopName = UserDefaults.standard.string(forKey: Self.shopNameKey) ?? ""

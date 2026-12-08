@@ -92,7 +92,11 @@ final class BatteryBoardViewModel: ObservableObject {
 
     // MARK: - 1. Real Multi-Core CPU + GPU Stress Test
     func startStressTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
         stopAllTimers()
+        store.startActiveTest(title: InspectionTestID.batteryStress.title(isArabic: isArabic)) { [weak self] in
+            self?.stopAllTimers()
+        }
         UIDevice.current.isBatteryMonitoringEnabled = true
 
         if savedBrightness == nil {
@@ -182,7 +186,7 @@ final class BatteryBoardViewModel: ObservableObject {
                 }
 
                 if remaining <= 0 {
-                    finishStressTest(store: store, soundHaptics: soundHaptics)
+                    finishStressTest(store: store, soundHaptics: soundHaptics, isArabic: isArabic)
                     break
                 }
                 try? await Task.sleep(nanoseconds: 250_000_000)
@@ -204,10 +208,11 @@ final class BatteryBoardViewModel: ObservableObject {
         }
     }
 
-    private func finishStressTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+    private func finishStressTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
         stressFlag = false
         stopStressDisplayLink()
         restoreBrightness()
+        store.clearActiveTest()
         isStressRunning = false
         stressProgress = 1.0
         stressRemainingText = "00:00"
@@ -236,9 +241,11 @@ final class BatteryBoardViewModel: ObservableObject {
 
         let thermal = ProcessInfo.processInfo.thermalState
         let throttle = thermalThrottlingPercent
+        let isThermalHealthy = (thermal == .nominal || thermal == .fair)
 
-        let isHighDrop = (stressDurationSeconds <= 60 && effectiveDrop > 5) || (stressDurationSeconds > 60 && effectiveDrop > 10)
-        if thermal == .critical || isHighDrop || throttle >= 35 {
+        let finalStatus: TestStatus
+        if thermal == .critical || effectiveDrop > 8 || throttle >= 35 {
+            finalStatus = .failed
             soundHaptics.playFail()
             store.updateResult(
                 .batteryStress,
@@ -246,15 +253,8 @@ final class BatteryBoardViewModel: ObservableObject {
                 summaryAR: "\(dropTextAR) | Throttling \(throttle)% | حرارة: \(thermalStateString(thermal, isArabic: true))",
                 summaryEN: "\(dropTextEN) | Throttling \(throttle)% | Thermal: \(thermalStateString(thermal, isArabic: false))"
             )
-        } else if thermal == .serious || effectiveDrop >= 4 || throttle >= 20 {
-            soundHaptics.playWarning()
-            store.updateResult(
-                .batteryStress,
-                status: .warning,
-                summaryAR: "\(dropTextAR) | Throttling \(throttle)% | حرارة: \(thermalStateString(thermal, isArabic: true))",
-                summaryEN: "\(dropTextEN) | Throttling \(throttle)% | Thermal: \(thermalStateString(thermal, isArabic: false))"
-            )
-        } else {
+        } else if systemDrop <= 5 && throttle < 25 && isThermalHealthy && (manualDrop == nil || effectiveDrop <= 5) {
+            finalStatus = .passed
             soundHaptics.playSuccess()
             store.updateResult(
                 .batteryStress,
@@ -262,12 +262,39 @@ final class BatteryBoardViewModel: ObservableObject {
                 summaryAR: "ممتاز: \(dropTextAR) | Throttling \(throttle)% | \(liveFPS) FPS",
                 summaryEN: "Healthy: \(dropTextEN) | Throttling \(throttle)% | \(liveFPS) FPS"
             )
+        } else {
+            finalStatus = .warning
+            soundHaptics.playWarning()
+            store.updateResult(
+                .batteryStress,
+                status: .warning,
+                summaryAR: "\(dropTextAR) | Throttling \(throttle)% | حرارة: \(thermalStateString(thermal, isArabic: true))",
+                summaryEN: "\(dropTextEN) | Throttling \(throttle)% | Thermal: \(thermalStateString(thermal, isArabic: false))"
+            )
         }
+
+        store.presentExplanation(
+            testID: .batteryStress,
+            status: finalStatus,
+            readingText: "\(isArabic ? dropTextAR : dropTextEN) | Throttling: \(throttle)% | \(liveFPS) FPS",
+            whyAR: "تم الضغط على كل أنوية المعالج مع سطوع 100% ومراقبة هبوط الأداء بين بداية الاختبار ونهايته.",
+            whyEN: "All CPU cores were stressed at 100% brightness while tracking thermal throttling and frame stability.",
+            meaningAR: finalStatus == .passed
+                ? "البطارية والمعالج يتحملان الضغط العالي بثبات بدون سخونة مفرطة أو تراجع في الأداء."
+                : "يوجد هبوط ملحوظ في البطارية أو اختناق حراري؛ يُنصح بمراجعة صحة البطارية وتعديل السعر عند الحاجة.",
+            meaningEN: finalStatus == .passed
+                ? "Battery and CPU handle heavy load stably without excessive heat or throttling."
+                : "Noticeable battery drain or thermal throttling detected; verify battery health and adjust pricing if needed."
+        )
     }
 
     // MARK: - 2. Standby Drain Test
-    func startStandbyTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+    func startStandbyTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
         stopAllTimers()
+        store.startActiveTest(title: InspectionTestID.standbyDrain.title(isArabic: isArabic)) { [weak self] in
+            self?.stopAllTimers()
+        }
         UIDevice.current.isBatteryMonitoringEnabled = true
         let total = Double(standbyDurationSeconds)
         standbyStartBattery = currentBatteryPercent()
@@ -292,12 +319,14 @@ final class BatteryBoardViewModel: ObservableObject {
     }
 
     private func finishStandbyTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+        store.clearActiveTest()
         isStandbyRunning = false
         standbyProgress = 1.0
         standbyRemainingText = "00:00"
         let drop = max(0, standbyStartBattery - currentBatteryPercent())
 
-        if drop >= 5 {
+        let status: TestStatus = drop >= 5 ? .failed : .passed
+        if status == .failed {
             soundHaptics.playFail()
             store.updateResult(
                 .standbyDrain,
@@ -311,11 +340,29 @@ final class BatteryBoardViewModel: ObservableObject {
             let txtEN = drop == 0 ? "Clean: <5% (System 5% step)" : "\(drop)% standby drop"
             store.updateResult(.standbyDrain, status: .passed, summaryAR: txtAR, summaryEN: txtEN)
         }
+
+        store.presentExplanation(
+            testID: .standbyDrain,
+            status: status,
+            readingText: "\(drop)% Standby Drain",
+            whyAR: "تمت مقارنة نسبة البطارية قبل قفل الشاشة وبعد انتهاء مدة السكون.",
+            whyEN: "Battery percentage was compared before and after the standby period.",
+            meaningAR: status == .passed
+                ? "لا يوجد سحب تيار غير طبيعي على البوردة أثناء السكون."
+                : "هبوط البطارية في السكون يشير لاحتمال تسريب في البوردة (Short/Leakage).",
+            meaningEN: status == .passed
+                ? "No abnormal standby board current draw detected."
+                : "Standby drain suggests possible logic board power leakage."
+        )
     }
 
     // MARK: - 3. NAND Speed Test (150MB Temp Write/Read)
     func startNandSpeedTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
         stopAllTimers()
+        store.startActiveTest(title: InspectionTestID.nandSpeed.title(isArabic: isArabic)) { [weak self] in
+            self?.stopAllTimers()
+        }
         isNandRunning = true
         nandStatusText = isArabic ? "جاري كتابة وقراءة 150MB..." : "Writing & reading 150MB..."
         soundHaptics.playTap()
@@ -373,6 +420,7 @@ final class BatteryBoardViewModel: ObservableObject {
             }.value
 
             timerLoop.cancel()
+            store.clearActiveTest()
             isNandRunning = false
             nandRemainingText = "00:00"
 
@@ -383,7 +431,8 @@ final class BatteryBoardViewModel: ObservableObject {
                 let rStr = String(format: "%.0f", result.readMBps)
                 nandStatusText = "W: \(wStr) MB/s | R: \(rStr) MB/s"
 
-                if result.writeMBps < 200 || result.readMBps < 300 {
+                let status: TestStatus = (result.writeMBps < 200 || result.readMBps < 300) ? .warning : .passed
+                if status == .warning {
                     soundHaptics.playWarning()
                     store.updateResult(
                         .nandSpeed,
@@ -400,6 +449,19 @@ final class BatteryBoardViewModel: ObservableObject {
                         summaryEN: "Fast NVMe (W: \(wStr) / R: \(rStr) MB/s)"
                     )
                 }
+                store.presentExplanation(
+                    testID: .nandSpeed,
+                    status: status,
+                    readingText: "Write: \(wStr) MB/s | Read: \(rStr) MB/s",
+                    whyAR: "تمت كتابة وقراءة 150MB فعلياً على وحدة التخزين ثم مسحها فوراً.",
+                    whyEN: "Measured actual 150MB sequential write and read throughput on internal storage.",
+                    meaningAR: status == .passed
+                        ? "سرعة الذاكرة طبيعية ومطابقة لذاكرة NVMe الأصلية."
+                        : "السرعة أقل من المعتاد؛ قد تكون الذاكرة ممتلئة جداً أو تم رفع المساحة تجارياً.",
+                    meaningEN: status == .passed
+                        ? "Storage speed matches normal Apple NVMe performance."
+                        : "Speed is below typical NVMe rates; storage may be nearly full or upgraded."
+                )
             } else {
                 soundHaptics.playFail()
                 nandStatusText = isArabic ? "تعذر إتمام اختبار الذاكرة" : "NAND test failed"
@@ -414,8 +476,12 @@ final class BatteryBoardViewModel: ObservableObject {
     }
 
     // MARK: - 4. Charging Stability Test (30s)
-    func startChargingTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+    func startChargingTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        guard !store.isAnyTestRunning else { return }
         stopAllTimers()
+        store.startActiveTest(title: InspectionTestID.chargingStability.title(isArabic: isArabic)) { [weak self] in
+            self?.stopAllTimers()
+        }
         UIDevice.current.isBatteryMonitoringEnabled = true
         let total = 30.0
         isChargingRunning = true
@@ -452,11 +518,14 @@ final class BatteryBoardViewModel: ObservableObject {
     }
 
     private func finishChargingTest(wasEverCharging: Bool, store: InspectionStore, soundHaptics: SoundHapticsManager) {
+        store.clearActiveTest()
         isChargingRunning = false
         chargingProgress = 1.0
         chargingRemainingText = "00:00"
 
+        let status: TestStatus
         if !wasEverCharging {
+            status = .failed
             soundHaptics.playFail()
             store.updateResult(
                 .chargingStability,
@@ -465,6 +534,7 @@ final class BatteryBoardViewModel: ObservableObject {
                 summaryEN: "No charger detected during test"
             )
         } else if chargingDisconnectCount > 0 {
+            status = .warning
             soundHaptics.playWarning()
             store.updateResult(
                 .chargingStability,
@@ -473,6 +543,7 @@ final class BatteryBoardViewModel: ObservableObject {
                 summaryEN: "Socket wobble (\(chargingDisconnectCount) disconnects)"
             )
         } else {
+            status = .passed
             soundHaptics.playSuccess()
             store.updateResult(
                 .chargingStability,
@@ -481,6 +552,20 @@ final class BatteryBoardViewModel: ObservableObject {
                 summaryEN: "Charging stable for 30s"
             )
         }
+
+        store.presentExplanation(
+            testID: .chargingStability,
+            status: status,
+            readingText: "Drops: \(chargingDisconnectCount) | Connected: \(wasEverCharging ? "Yes" : "No")",
+            whyAR: "تمت مراقبة حالة سوكيت الشحن كل 0.25 ثانية لمدة 30 ثانية.",
+            whyEN: "Monitored charging socket connection state every 0.25s for 30 seconds.",
+            meaningAR: status == .passed
+                ? "سوكيت الشحن وفلاتة الشحن مستقران بدون أي فصل."
+                : "يوجد تذبذب أو عدم اتصال؛ افحص نظافة السوكيت أو الكابل أو فلاتة الشحن.",
+            meaningEN: status == .passed
+                ? "Charging port and flex are stable with zero disconnects."
+                : "Socket instability or no charge detected; inspect port cleanliness, cable, or charging flex."
+        )
     }
 
     // MARK: - 5. Analytics & Panic-Full File Parser

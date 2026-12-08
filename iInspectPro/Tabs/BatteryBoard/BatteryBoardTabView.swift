@@ -22,7 +22,11 @@ struct BatteryBoardTabView: View {
         }
         .background(ProTheme.backgroundGradient.ignoresSafeArea())
         .onDisappear {
+            if !vm.isStressRunning && !vm.isStandbyRunning && !vm.isNandRunning && !vm.isChargingRunning {
+                return
+            }
             vm.stopAllTimers()
+            store.clearActiveTest()
         }
         .fileImporter(
             isPresented: $showFileImporter,
@@ -126,6 +130,7 @@ struct BatteryBoardTabView: View {
             Button {
                 if vm.isStressRunning {
                     vm.stopAllTimers()
+                    store.clearActiveTest()
                 } else {
                     vm.startStressTest(store: store, soundHaptics: soundHaptics, isArabic: l10n.isArabic)
                 }
@@ -133,6 +138,7 @@ struct BatteryBoardTabView: View {
                 Text(vm.isStressRunning ? l10n.t("إيقاف الاختبار", "Stop Stress Test") : l10n.t("بدء اختبار الإجهاد", "Start Stress Test"))
             }
             .buttonStyle(ProPrimaryButtonStyle(color: vm.isStressRunning ? ProTheme.danger : ProTheme.accent))
+            .disabled(store.isAnyTestRunning && !vm.isStressRunning)
         }
         .proCard()
     }
@@ -179,13 +185,15 @@ struct BatteryBoardTabView: View {
             Button {
                 if vm.isStandbyRunning {
                     vm.stopAllTimers()
+                    store.clearActiveTest()
                 } else {
-                    vm.startStandbyTest(store: store, soundHaptics: soundHaptics)
+                    vm.startStandbyTest(store: store, soundHaptics: soundHaptics, isArabic: l10n.isArabic)
                 }
             } label: {
                 Text(vm.isStandbyRunning ? l10n.t("إيقاف", "Stop") : l10n.t("بدء مؤقت السكون", "Start Standby Timer"))
             }
             .buttonStyle(ProSecondaryButtonStyle(color: vm.isStandbyRunning ? ProTheme.danger : ProTheme.accent))
+            .disabled(store.isAnyTestRunning && !vm.isStandbyRunning)
         }
         .proCard()
     }
@@ -288,7 +296,7 @@ struct BatteryBoardTabView: View {
                 Text(l10n.t("قياس سرعة القراءة والكتابة", "Run 150MB NAND Benchmark"))
             }
             .buttonStyle(ProPrimaryButtonStyle(color: ProTheme.accent))
-            .disabled(vm.isNandRunning)
+            .disabled(store.isAnyTestRunning)
         }
         .proCard()
     }
@@ -327,13 +335,15 @@ struct BatteryBoardTabView: View {
             Button {
                 if vm.isChargingRunning {
                     vm.stopAllTimers()
+                    store.clearActiveTest()
                 } else {
-                    vm.startChargingTest(store: store, soundHaptics: soundHaptics)
+                    vm.startChargingTest(store: store, soundHaptics: soundHaptics, isArabic: l10n.isArabic)
                 }
             } label: {
                 Text(vm.isChargingRunning ? l10n.t("إيقاف", "Stop") : l10n.t("بدء اختبار الشحن (30 ثانية)", "Start 30s Charging Test"))
             }
             .buttonStyle(ProSecondaryButtonStyle(color: vm.isChargingRunning ? ProTheme.danger : ProTheme.success))
+            .disabled(store.isAnyTestRunning && !vm.isChargingRunning)
         }
         .proCard()
     }
