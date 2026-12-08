@@ -344,7 +344,7 @@
 
 /* Begin XCConfigurationList section */
 		C10000010000000000000001 /* Build configuration list for PBXProject "iInspectPro" */ = {
-			isa = PBXConfigurationList;
+			isa = XCConfigurationList;
 			buildConfigurations = (
 				K10000010000000000000001 /* Debug */,
 				K10000010000000000000002 /* Release */,
@@ -353,7 +353,7 @@
 			defaultConfigurationName = Release;
 		};
 		C10000010000000000000002 /* Build configuration list for PBXNativeTarget "iInspectPro" */ = {
-			isa = PBXConfigurationList;
+			isa = XCConfigurationList;
 			buildConfigurations = (
 				K10000010000000000000003 /* Debug */,
 				K10000010000000000000004 /* Release */,
