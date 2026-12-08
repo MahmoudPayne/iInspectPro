@@ -18,10 +18,9 @@ struct BatteryBoardTabView: View {
                 nandSpeedCard
                 chargingStabilityCard
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .proTabScrollContent()
         }
-        .background(ProTheme.background)
+        .background(ProTheme.backgroundGradient.ignoresSafeArea())
         .onDisappear {
             vm.stopAllTimers()
         }
@@ -62,10 +61,40 @@ struct BatteryBoardTabView: View {
                             .font(.title3.monospacedDigit().bold())
                             .foregroundColor(ProTheme.warning)
                         Spacer()
+                        Text("\(vm.liveFPS) FPS | \(vm.liveOpsPerSec) ops/s")
+                            .font(.caption.monospacedDigit().bold())
+                            .foregroundColor(ProTheme.neonCyan)
+                    }
+
+                    // Animated GPU Particle Scene during Stress
+                    TimelineView(.animation) { timeline in
+                        let t = timeline.date.timeIntervalSinceReferenceDate
+                        Canvas { context, size in
+                            for i in 0..<18 {
+                                let angle = t * 2.4 + Double(i) * 0.35
+                                let radius = min(size.width, size.height) * 0.36
+                                let x = size.width * 0.5 + cos(angle) * radius * (0.4 + 0.6 * sin(t + Double(i)))
+                                let y = size.height * 0.5 + sin(angle * 1.3) * radius * 0.7
+                                let rect = CGRect(x: x - 4, y: y - 4, width: 8, height: 8)
+                                context.fill(
+                                    Path(ellipseIn: rect),
+                                    with: .color(i % 2 == 0 ? ProTheme.neonCyan : ProTheme.neonPurple)
+                                )
+                            }
+                        }
+                        .frame(height: 54)
+                        .background(ProTheme.elevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+
+                    HStack {
                         Text("\(l10n.t("الحرارة", "Thermal")): \(vm.currentThermalLabel)")
                             .font(.caption)
                             .foregroundColor(ProTheme.textSecondary)
-                            .arabicSafeText()
+                        Spacer()
+                        Text("Throttling: \(vm.thermalThrottlingPercent)%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundColor(vm.thermalThrottlingPercent >= 20 ? ProTheme.danger : ProTheme.success)
                     }
                     ProgressView(value: vm.stressProgress)
                         .tint(ProTheme.warning)
@@ -76,6 +105,23 @@ struct BatteryBoardTabView: View {
                     .foregroundColor(ProTheme.textSecondary)
                     .arabicSafeText()
             }
+
+            // Optional 1%-accurate manual Status Bar % fields
+            HStack(spacing: 8) {
+                TextField(l10n.t("بداية % (اختياري)", "Start % (opt)"), text: $vm.manualStartBatteryText)
+                    .keyboardType(.numberPad)
+                    .font(.caption)
+                    .padding(8)
+                    .background(ProTheme.elevated)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                TextField(l10n.t("نهاية % (اختياري)", "End % (opt)"), text: $vm.manualEndBatteryText)
+                    .keyboardType(.numberPad)
+                    .font(.caption)
+                    .padding(8)
+                    .background(ProTheme.elevated)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .disabled(vm.isStressRunning)
 
             Button {
                 if vm.isStressRunning {

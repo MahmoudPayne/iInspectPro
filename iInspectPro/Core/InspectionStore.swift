@@ -66,7 +66,45 @@ enum InspectionTestID: String, CaseIterable, Identifiable {
     case ghostTouch
     case proximitySensor
 
+    // Tab 4: Hardware, Audio, Camera & Antenna (Phase 2)
+    case fakeCall
+    case earpieceEndurance
+    case speakerStereoSweep
+    case microphones
+    case cameraLenses
+    case flashAndLidar
+    case wifiAntenna
+    case bluetoothRSSI
+    case gpsAntenna
+    case wirelessNFC
+    case barometerSeal
+    case buttonsAndSensors
+    case biometrics
+    case icloudMDM
+
     var id: String { rawValue }
+
+    var defaultDeductionAmount: Double {
+        switch self {
+        case .hardwareMatch, .aboutOCR: return 0
+        case .imeiLuhn: return 1500
+        case .batteryStress, .analyticsCapacity: return 1200
+        case .standbyDrain, .panicLogs: return 3500
+        case .nandSpeed: return 1500
+        case .chargingStability: return 800
+        case .refreshRate, .oledColors: return 4000
+        case .lockScreenHaptic, .touchGrid, .ghostTouch: return 2500
+        case .proximitySensor: return 600
+        case .fakeCall, .earpieceEndurance, .speakerStereoSweep, .microphones: return 900
+        case .cameraLenses: return 2800
+        case .flashAndLidar: return 1000
+        case .wifiAntenna, .bluetoothRSSI, .gpsAntenna: return 1500
+        case .wirelessNFC, .barometerSeal: return 700
+        case .buttonsAndSensors: return 600
+        case .biometrics: return 3500
+        case .icloudMDM: return 5000
+        }
+    }
 
     func title(isArabic: Bool) -> String {
         switch self {
@@ -85,6 +123,20 @@ enum InspectionTestID: String, CaseIterable, Identifiable {
         case .touchGrid: return isArabic ? "شبكة اللمس الكاملة" : "Full Touch Grid"
         case .ghostTouch: return isArabic ? "اختبار اللمس الوهمي" : "Ghost Touch Test"
         case .proximitySensor: return isArabic ? "حساس المكالمات (Proximity)" : "Proximity Sensor"
+        case .fakeCall: return isArabic ? "اختبار المكالمة الوهمية" : "Fake Call Test"
+        case .earpieceEndurance: return isArabic ? "تحمّل السماعة العلوية" : "Earpiece Endurance"
+        case .speakerStereoSweep: return isArabic ? "السماعة السفلية والستيريو" : "Stereo & Freq Sweep"
+        case .microphones: return isArabic ? "اختبار المايكروفونات" : "Microphones Array"
+        case .cameraLenses: return isArabic ? "العدسات و OIS والغبار" : "Camera Lenses & OIS"
+        case .flashAndLidar: return isArabic ? "الفلاش و LiDAR" : "Flash & LiDAR"
+        case .wifiAntenna: return isArabic ? "أنتنة الوايفاي (قريب/بعيد)" : "Wi-Fi Antenna (Near/Far)"
+        case .bluetoothRSSI: return isArabic ? "البلوتوث (BLE RSSI)" : "Bluetooth BLE RSSI"
+        case .gpsAntenna: return isArabic ? "اختبار GPS والموقع" : "GPS Antenna Lock"
+        case .wirelessNFC: return isArabic ? "الشحن اللاسلكي و NFC" : "Wireless & CoreNFC"
+        case .barometerSeal: return isArabic ? "البارومتر وعزل الضغط" : "Barometer Seal Check"
+        case .buttonsAndSensors: return isArabic ? "الأزرار والدوران والـ Taptic" : "Buttons, Rotation & Taptic"
+        case .biometrics: return isArabic ? "Face ID / Touch ID" : "Face ID / Touch ID"
+        case .icloudMDM: return isArabic ? "فحص iCloud Bypass & MDM" : "iCloud Bypass & MDM"
         }
     }
 }
@@ -96,10 +148,24 @@ struct InspectionTestRecord {
     var updatedAt: Date? = nil
 }
 
+struct ShopArchiveRecord: Identifiable, Codable {
+    let id: UUID
+    let date: Date
+    let modelName: String
+    let imei: String
+    let serial: String
+    let scorePercentage: Int
+    let passedCount: Int
+    let warningCount: Int
+    let failedCount: Int
+    let notes: String
+}
+
 @MainActor
 final class InspectionStore: ObservableObject {
     private static let shopNameKey = "iInspectPro.shopName"
     private static let shopPhoneKey = "iInspectPro.shopPhone"
+    private static let archiveKey = "iInspectPro.shopArchive"
 
     @Published var records: [InspectionTestID: InspectionTestRecord] = {
         var dict: [InspectionTestID: InspectionTestRecord] = [:]
@@ -129,7 +195,7 @@ final class InspectionStore: ObservableObject {
     // Display & Touch metrics
     @Published var measuredRefreshRateHz: Int?
 
-    // Shop details & Signature
+    // Shop details, Signature & Archive
     @Published var shopName: String {
         didSet { UserDefaults.standard.set(shopName, forKey: Self.shopNameKey) }
     }
@@ -138,10 +204,12 @@ final class InspectionStore: ObservableObject {
     }
     @Published var inspectorNotes: String = ""
     @Published var customerSignatureImage: UIImage?
+    @Published var archiveRecords: [ShopArchiveRecord] = []
 
     init() {
         self.shopName = UserDefaults.standard.string(forKey: Self.shopNameKey) ?? ""
         self.shopPhone = UserDefaults.standard.string(forKey: Self.shopPhoneKey) ?? ""
+        loadArchive()
 
         let current = DeviceSpecsDatabase.currentDeviceSpec()
         self.hardwareIdentifier = current.identifier
@@ -203,6 +271,54 @@ final class InspectionStore: ObservableObject {
             }
         }
         return Int((points / Double(completedCount)) * 100.0)
+    }
+
+    // MARK: - Shop Archive
+    func saveCurrentToArchive() {
+        let entry = ShopArchiveRecord(
+            id: UUID(),
+            date: Date(),
+            modelName: detectedSpec?.marketingName ?? hardwareIdentifier,
+            imei: extractedIMEI1.isEmpty ? "N/A" : extractedIMEI1,
+            serial: extractedSerialNumber.isEmpty ? "N/A" : extractedSerialNumber,
+            scorePercentage: scorePercentage,
+            passedCount: passedCount,
+            warningCount: warningCount,
+            failedCount: failedCount,
+            notes: inspectorNotes
+        )
+        archiveRecords.insert(entry, at: 0)
+        persistArchive()
+    }
+
+    func deleteArchiveRecord(id: UUID) {
+        archiveRecords.removeAll { $0.id == id }
+        persistArchive()
+    }
+
+    private func loadArchive() {
+        guard let data = UserDefaults.standard.data(forKey: Self.archiveKey),
+              let decoded = try? JSONDecoder().decode([ShopArchiveRecord].self, from: data) else {
+            archiveRecords = []
+            return
+        }
+        archiveRecords = decoded
+    }
+
+    private func persistArchive() {
+        if let data = try? JSONEncoder().encode(archiveRecords) {
+            UserDefaults.standard.set(data, forKey: Self.archiveKey)
+        }
+    }
+
+    // MARK: - Fair Price Calculator
+    var failedTestIDs: [InspectionTestID] {
+        InspectionTestID.allCases.filter { record(for: $0).status == .failed }
+    }
+
+    func fairBuyPrice(baseCleanPrice: Double) -> Double {
+        let totalDeduction = failedTestIDs.reduce(0.0) { $0 + $1.defaultDeductionAmount }
+        return max(0, baseCleanPrice - totalDeduction)
     }
 
     func resetAllTests() {

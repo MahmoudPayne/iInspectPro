@@ -21,10 +21,9 @@ struct DisplayTouchTabView: View {
                 ghostTouchCard
                 proximitySensorCard
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .proTabScrollContent()
         }
-        .background(ProTheme.background)
+        .background(ProTheme.backgroundGradient.ignoresSafeArea())
         .onDisappear {
             vm.cleanupAll()
         }
@@ -55,14 +54,39 @@ struct DisplayTouchTabView: View {
             }
 
             if vm.isMeasuringHz {
-                HStack {
-                    Text("\(vm.currentMeasuredHz) Hz")
-                        .font(.title2.monospacedDigit().bold())
-                        .foregroundColor(ProTheme.accent)
-                    Spacer()
-                    Text(vm.hzRemainingText)
-                        .font(.title3.monospacedDigit())
-                        .foregroundColor(ProTheme.warning)
+                VStack(spacing: 10) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Peak: \(vm.peakMeasuredHz) Hz | Avg: \(vm.avgMeasuredHz) Hz")
+                                .font(.subheadline.monospacedDigit().bold())
+                                .foregroundColor(ProTheme.neonCyan)
+                            Text("Screen Max: \(vm.screenMaxFPS) Hz")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundColor(ProTheme.textSecondary)
+                        }
+                        Spacer()
+                        Text(vm.hzRemainingText)
+                            .font(.title3.monospacedDigit().bold())
+                            .foregroundColor(ProTheme.warning)
+                    }
+
+                    // Continuous smooth animated orb to force ProMotion up to 120Hz automatically
+                    TimelineView(.animation) { timeline in
+                        let t = timeline.date.timeIntervalSinceReferenceDate
+                        let xNorm = 0.5 + 0.44 * sin(t * 7.5)
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(ProTheme.elevated)
+                                    .frame(height: 16)
+                                Circle()
+                                    .fill(ProTheme.neonAccentGradient)
+                                    .frame(width: 14, height: 14)
+                                    .offset(x: max(2, min(geo.size.width - 16, geo.size.width * xNorm - 7)))
+                            }
+                        }
+                        .frame(height: 16)
+                    }
                 }
             } else {
                 Text(l10n.isArabic ? store.record(for: .refreshRate).summaryAR : store.record(for: .refreshRate).summaryEN)

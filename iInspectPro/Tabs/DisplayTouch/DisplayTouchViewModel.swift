@@ -8,11 +8,16 @@ final class DisplayTouchViewModel: ObservableObject {
     @Published var isMeasuringHz = false
     @Published var hzRemainingText = "00:05"
     @Published var currentMeasuredHz: Int = 0
+    @Published var peakMeasuredHz: Int = 0
+    @Published var avgMeasuredHz: Int = 0
+    @Published var screenMaxFPS: Int = UIScreen.main.maximumFramesPerSecond
     @Published var hzWarningAlert = false
+
     private var displayLink: CADisplayLink?
     private var frameCount = 0
     private var lastSampleTime: CFTimeInterval = 0
     private var hzTimerTask: Task<Void, Never>?
+    private var hzSamples: [Int] = []
 
     // 2. Proximity Sensor
     @Published var isProximityRunning = false
@@ -34,7 +39,7 @@ final class DisplayTouchViewModel: ObservableObject {
         restoreBrightness()
     }
 
-    // MARK: - 1. Refresh Rate (CADisplayLink, 5s Auto-Timer)
+    // MARK: - 1. Refresh Rate (CADisplayLink with ProMotion Range, 5s Auto-Timer)
     func startRefreshRateTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
         stopDisplayLink()
         hzTimerTask?.cancel()
@@ -44,27 +49,28 @@ final class DisplayTouchViewModel: ObservableObject {
         frameCount = 0
         lastSampleTime = 0
         currentMeasuredHz = 0
+        peakMeasuredHz = 0
+        avgMeasuredHz = 0
+        hzSamples = []
+        screenMaxFPS = UIScreen.main.maximumFramesPerSecond
         soundHaptics.playTap()
 
         let link = CADisplayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         displayLink = link
 
         let total = 5.0
         let startDate = Date()
-        var samples: [Int] = []
 
         hzTimerTask = Task {
             while !Task.isCancelled {
                 let elapsed = Date().timeIntervalSince(startDate)
                 let remaining = max(0, total - elapsed)
                 hzRemainingText = String(format: "00:%02d", Int(ceil(remaining)))
-                if currentMeasuredHz > 0 {
-                    samples.append(currentMeasuredHz)
-                }
 
                 if remaining <= 0 {
-                    finishRefreshRateTest(samples: samples, store: store, soundHaptics: soundHaptics)
+                    finishRefreshRateTest(store: store, soundHaptics: soundHaptics)
                     break
                 }
                 try? await Task.sleep(nanoseconds: 250_000_000)
@@ -82,40 +88,70 @@ final class DisplayTouchViewModel: ObservableObject {
         if dt >= 0.25 {
             let fps = Int((Double(frameCount) / dt).rounded())
             currentMeasuredHz = fps
+            hzSamples.append(fps)
+            peakMeasuredHz = max(peakMeasuredHz, fps)
+            if !hzSamples.isEmpty {
+                avgMeasuredHz = hzSamples.reduce(0, +) / hzSamples.count
+            }
             frameCount = 0
             lastSampleTime = link.timestamp
         }
     }
 
-    private func finishRefreshRateTest(samples: [Int], store: InspectionStore, soundHaptics: SoundHapticsManager) {
+    private func finishRefreshRateTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
         stopDisplayLink()
         isMeasuringHz = false
         hzRemainingText = "00:00"
 
-        let peakHz = samples.max() ?? currentMeasuredHz
-        let normalizedHz = peakHz >= 95 ? 120 : (peakHz > 0 ? 60 : 60)
-        currentMeasuredHz = normalizedHz
-        store.measuredRefreshRateHz = normalizedHz
+        let peak = max(peakMeasuredHz, currentMeasuredHz)
+        let avg = avgMeasuredHz > 0 ? avgMeasuredHz : peak
+        peakMeasuredHz = peak
+        avgMeasuredHz = avg
+        store.measuredRefreshRateHz = peak
 
-        let expectedHz = store.detectedSpec?.refreshRateHz ?? 60
-        if expectedHz >= 120 && normalizedHz < 95 {
-            hzWarningAlert = true
-            soundHaptics.playFail()
-            store.updateResult(
-                .refreshRate,
-                status: .failed,
-                summaryAR: "إنذار: التردد المقاس \(normalizedHz)Hz والموديل أصلاً 120Hz (احتمال شاشة تجارية!)",
-                summaryEN: "ALERT: Measured \(normalizedHz)Hz on 120Hz Pro model (Possible Aftermarket Display!)"
-            )
+        let expectedHz = store.detectedSpec?.refreshRateHz ?? screenMaxFPS
+        let isPro = expectedHz >= 120
+
+        if isPro {
+            if peak >= 110 {
+                hzWarningAlert = false
+                soundHaptics.playSuccess()
+                store.updateResult(
+                    .refreshRate,
+                    status: .passed,
+                    summaryAR: "ProMotion سليم: Peak \(peak)Hz | Avg \(avg)Hz (Max \(screenMaxFPS)Hz)",
+                    summaryEN: "ProMotion OK: Peak \(peak)Hz | Avg \(avg)Hz (Max \(screenMaxFPS)Hz)"
+                )
+            } else {
+                hzWarningAlert = true
+                soundHaptics.playFail()
+                store.updateResult(
+                    .refreshRate,
+                    status: .failed,
+                    summaryAR: "إنذار: Peak \(peak)Hz والموديل 120Hz (احتمال شاشة تجارية!)",
+                    summaryEN: "ALERT: Peak \(peak)Hz on 120Hz Pro model (Possible Aftermarket Display!)"
+                )
+            }
         } else {
-            hzWarningAlert = false
-            soundHaptics.playSuccess()
-            store.updateResult(
-                .refreshRate,
-                status: .passed,
-                summaryAR: "مطابق للأصل: \(normalizedHz)Hz",
-                summaryEN: "Matches Native Spec: \(normalizedHz)Hz"
-            )
+            if peak >= 55 {
+                hzWarningAlert = false
+                soundHaptics.playSuccess()
+                store.updateResult(
+                    .refreshRate,
+                    status: .passed,
+                    summaryAR: "مطابق للأصل: Peak \(peak)Hz | Avg \(avg)Hz",
+                    summaryEN: "Native OK: Peak \(peak)Hz | Avg \(avg)Hz"
+                )
+            } else {
+                hzWarningAlert = true
+                soundHaptics.playFail()
+                store.updateResult(
+                    .refreshRate,
+                    status: .failed,
+                    summaryAR: "انخفاض تردد غير طبيعي: \(peak)Hz",
+                    summaryEN: "Low refresh rate: \(peak)Hz"
+                )
+            }
         }
     }
 

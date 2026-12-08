@@ -19,10 +19,9 @@ struct IdentityTabView: View {
                 aboutOCRCard
                 imeiAndPortalsCard
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .proTabScrollContent()
         }
-        .background(ProTheme.background)
+        .background(ProTheme.backgroundGradient.ignoresSafeArea())
         .onChange(of: selectedPhotoItem) { newItem in
             guard let newItem else { return }
             Task {

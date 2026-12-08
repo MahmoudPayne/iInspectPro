@@ -8,6 +8,21 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>iInspect Pro</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>iPhone Analytics &amp; Panic Logs</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.json</string>
+				<string>public.plain-text</string>
+				<string>public.data</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -19,13 +34,27 @@
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>2.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NFCReaderUsageDescription</key>
+	<string>iInspect Pro checks NFC hardware availability and tag reading capability.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>iInspect Pro scans nearby BLE devices to measure Bluetooth antenna signal strength (RSSI).</string>
 	<key>NSCameraUsageDescription</key>
-	<string>iInspect Pro uses the camera to scan the iPhone About screen for Model Number, Serial, and IMEI verification.</string>
+	<string>iInspect Pro uses the camera to scan the About screen and test each camera lens, OIS, and LiDAR.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>iInspect Pro verifies Face ID / Touch ID biometric authentication hardware.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>iInspect Pro tests local network connectivity and Wi-Fi latency.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>iInspect Pro tests GPS antenna lock and accuracy.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>iInspect Pro tests bottom, front, and rear microphones and measures speaker audio levels.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>iInspect Pro reads barometer pressure changes and device orientation sensors.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>iInspect Pro accesses your photo library to import screenshots of Settings &gt; General &gt; About for OCR extraction.</string>
 	<key>UIApplicationSceneManifest</key>

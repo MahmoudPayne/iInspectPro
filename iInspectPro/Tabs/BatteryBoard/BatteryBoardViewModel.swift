@@ -1,6 +1,6 @@
 import Foundation
 import UIKit
-import Combine
+import QuartzCore
 
 @MainActor
 final class BatteryBoardViewModel: ObservableObject {
@@ -12,8 +12,20 @@ final class BatteryBoardViewModel: ObservableObject {
     @Published var currentThermalLabel = "Nominal"
     @Published var stressStartBattery: Int = 0
     @Published var stressCurrentBattery: Int = 0
+    @Published var liveOpsPerSec: Int = 0
+    @Published var liveFPS: Int = 0
+    @Published var thermalThrottlingPercent: Int = 0
+    @Published var manualStartBatteryText: String = ""
+    @Published var manualEndBatteryText: String = ""
+
     private var stressTask: Task<Void, Never>?
-    private var stressWorkers: [Task<Void, Never>] = []
+    private var stressFlag = false
+    private let opsLock = NSLock()
+    private var totalOpsCount: Int64 = 0
+    private var savedBrightness: CGFloat?
+    private var displayLink: CADisplayLink?
+    private var frameCount = 0
+    private var lastFrameTS: CFTimeInterval = 0
 
     // Standby Drain Test
     @Published var isStandbyRunning = false
@@ -42,12 +54,16 @@ final class BatteryBoardViewModel: ObservableObject {
     @Published var panicReportAR = ""
     @Published var panicReportEN = ""
 
+    init() {
+    }
+
     func stopAllTimers() {
+        stressFlag = false
         stressTask?.cancel()
         stressTask = nil
-        stressWorkers.forEach { $0.cancel() }
-        stressWorkers.removeAll()
         isStressRunning = false
+        stopStressDisplayLink()
+        restoreBrightness()
 
         standbyTask?.cancel()
         standbyTask = nil
@@ -62,89 +78,189 @@ final class BatteryBoardViewModel: ObservableObject {
         isChargingRunning = false
     }
 
-    // MARK: - 1. Battery Stress Test
+    private func restoreBrightness() {
+        if let saved = savedBrightness {
+            UIScreen.main.brightness = saved
+            savedBrightness = nil
+        }
+    }
+
+    private func stopStressDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+
+    // MARK: - 1. Real Multi-Core CPU + GPU Stress Test
     func startStressTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
         stopAllTimers()
         UIDevice.current.isBatteryMonitoringEnabled = true
+
+        if savedBrightness == nil {
+            savedBrightness = UIScreen.main.brightness
+        }
+        UIScreen.main.brightness = 1.0
 
         let total = Double(stressDurationSeconds)
         let startLevel = currentBatteryPercent()
         stressStartBattery = startLevel
         stressCurrentBattery = startLevel
         isStressRunning = true
+        stressFlag = true
+        liveOpsPerSec = 0
+        thermalThrottlingPercent = 0
+        opsLock.lock()
+        totalOpsCount = 0
+        opsLock.unlock()
         soundHaptics.playTap()
 
-        // Launch CPU/Memory compute workers on background threads
-        let workerCount = max(2, ProcessInfo.processInfo.processorCount - 1)
-        for _ in 0..<workerCount {
-            let worker = Task.detached(priority: .userInitiated) {
-                var acc = 1.0001
-                while !Task.isCancelled {
-                    for i in 1...10_000 {
-                        acc = sin(acc + Double(i)) * cos(acc) + sqrt(abs(acc) + 1.0)
+        // Start FPS monitor
+        frameCount = 0
+        lastFrameTS = 0
+        let link = CADisplayLink(target: self, selector: #selector(handleStressFrame(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+
+        // Heavy multi-core concurrentPerform without sleep
+        let cores = max(2, ProcessInfo.processInfo.activeProcessorCount)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            DispatchQueue.concurrentPerform(iterations: cores) { idx in
+                var x = Double(idx + 1) * 1.123456
+                while self?.stressFlag == true {
+                    for i in 0..<25_000 {
+                        x = sin(x + Double(i)) * cos(x) + sqrt(abs(x) + 1.001)
                     }
-                    if acc.isNaN { acc = 1.0 }
-                    await Task.yield()
+                    if x.isNaN || x.isInfinite { x = 1.5 }
+                    if let self {
+                        self.opsLock.lock()
+                        self.totalOpsCount += 1
+                        self.opsLock.unlock()
+                    }
                 }
             }
-            stressWorkers.append(worker)
         }
 
         let startDate = Date()
+        var lastOpsSample: Int64 = 0
+        var lastSampleDate = startDate
+        var earlyOpsSamples: [Int] = []
+        var lateOpsSamples: [Int] = []
+
         stressTask = Task {
             while !Task.isCancelled {
-                let elapsed = Date().timeIntervalSince(startDate)
+                let now = Date()
+                let elapsed = now.timeIntervalSince(startDate)
                 let remaining = max(0, total - elapsed)
                 stressProgress = min(1.0, elapsed / total)
                 stressRemainingText = formatTime(remaining)
                 stressCurrentBattery = currentBatteryPercent()
                 currentThermalLabel = thermalStateString(ProcessInfo.processInfo.thermalState, isArabic: isArabic)
 
+                let dt = max(0.1, now.timeIntervalSince(lastSampleDate))
+                opsLock.lock()
+                let currentOps = totalOpsCount
+                opsLock.unlock()
+                let deltaOps = currentOps - lastOpsSample
+                let opsPerSec = Int(Double(deltaOps) / dt)
+                liveOpsPerSec = opsPerSec
+                lastOpsSample = currentOps
+                lastSampleDate = now
+
+                if elapsed <= 15.0 {
+                    if opsPerSec > 0 { earlyOpsSamples.append(opsPerSec) }
+                } else if remaining <= 15.0 {
+                    if opsPerSec > 0 { lateOpsSamples.append(opsPerSec) }
+                }
+
+                if !earlyOpsSamples.isEmpty && !lateOpsSamples.isEmpty {
+                    let earlyAvg = Double(earlyOpsSamples.reduce(0, +)) / Double(earlyOpsSamples.count)
+                    let lateAvg = Double(lateOpsSamples.reduce(0, +)) / Double(lateOpsSamples.count)
+                    if earlyAvg > 0 {
+                        let dropPct = max(0, Int(((earlyAvg - lateAvg) / earlyAvg) * 100.0))
+                        thermalThrottlingPercent = dropPct
+                    }
+                }
+
                 if remaining <= 0 {
                     finishStressTest(store: store, soundHaptics: soundHaptics)
                     break
                 }
-                try? await Task.sleep(nanoseconds: 250_000_000) // 0.25s UI update
+                try? await Task.sleep(nanoseconds: 250_000_000)
             }
         }
     }
 
+    @objc private func handleStressFrame(_ link: CADisplayLink) {
+        if lastFrameTS == 0 {
+            lastFrameTS = link.timestamp
+            return
+        }
+        frameCount += 1
+        let dt = link.timestamp - lastFrameTS
+        if dt >= 0.25 {
+            liveFPS = Int((Double(frameCount) / dt).rounded())
+            frameCount = 0
+            lastFrameTS = link.timestamp
+        }
+    }
+
     private func finishStressTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
-        stressWorkers.forEach { $0.cancel() }
-        stressWorkers.removeAll()
+        stressFlag = false
+        stopStressDisplayLink()
+        restoreBrightness()
         isStressRunning = false
         stressProgress = 1.0
         stressRemainingText = "00:00"
 
         let endBattery = currentBatteryPercent()
         stressCurrentBattery = endBattery
-        let drop = max(0, stressStartBattery - endBattery)
-        let thermal = ProcessInfo.processInfo.thermalState
+        let systemDrop = max(0, stressStartBattery - endBattery)
 
-        let isHighDrop = (stressDurationSeconds <= 60 && drop > 4) || (stressDurationSeconds > 60 && drop > 10)
-        if thermal == .critical || isHighDrop {
+        // Optional manual 1%-accurate calculation from Status Bar
+        let manualDrop: Int? = {
+            if let s = Int(manualStartBatteryText.trimmingCharacters(in: .whitespaces)),
+               let e = Int(manualEndBatteryText.trimmingCharacters(in: .whitespaces)),
+               s >= e, s <= 100, e >= 0 {
+                return s - e
+            }
+            return nil
+        }()
+
+        let effectiveDrop = manualDrop ?? systemDrop
+        let dropTextAR = manualDrop != nil
+            ? "هبوط دقيق \(effectiveDrop)%"
+            : (systemDrop == 0 ? "أقل من 5% حسب قراءة النظام" : "هبوط \(systemDrop)%")
+        let dropTextEN = manualDrop != nil
+            ? "Exact drop \(effectiveDrop)%"
+            : (systemDrop == 0 ? "<5% (System 5% step)" : "Drop \(systemDrop)%")
+
+        let thermal = ProcessInfo.processInfo.thermalState
+        let throttle = thermalThrottlingPercent
+
+        let isHighDrop = (stressDurationSeconds <= 60 && effectiveDrop > 5) || (stressDurationSeconds > 60 && effectiveDrop > 10)
+        if thermal == .critical || isHighDrop || throttle >= 35 {
             soundHaptics.playFail()
             store.updateResult(
                 .batteryStress,
                 status: .failed,
-                summaryAR: "هبوط \(drop)% | حرارة: \(thermalStateString(thermal, isArabic: true))",
-                summaryEN: "Drop \(drop)% | Thermal: \(thermalStateString(thermal, isArabic: false))"
+                summaryAR: "\(dropTextAR) | Throttling \(throttle)% | حرارة: \(thermalStateString(thermal, isArabic: true))",
+                summaryEN: "\(dropTextEN) | Throttling \(throttle)% | Thermal: \(thermalStateString(thermal, isArabic: false))"
             )
-        } else if thermal == .serious || drop >= 3 {
+        } else if thermal == .serious || effectiveDrop >= 4 || throttle >= 20 {
             soundHaptics.playWarning()
             store.updateResult(
                 .batteryStress,
                 status: .warning,
-                summaryAR: "هبوط \(drop)% | حرارة: \(thermalStateString(thermal, isArabic: true))",
-                summaryEN: "Drop \(drop)% | Thermal: \(thermalStateString(thermal, isArabic: false))"
+                summaryAR: "\(dropTextAR) | Throttling \(throttle)% | حرارة: \(thermalStateString(thermal, isArabic: true))",
+                summaryEN: "\(dropTextEN) | Throttling \(throttle)% | Thermal: \(thermalStateString(thermal, isArabic: false))"
             )
         } else {
             soundHaptics.playSuccess()
             store.updateResult(
                 .batteryStress,
                 status: .passed,
-                summaryAR: "ممتاز: هبوط \(drop)% | حرارة: \(thermalStateString(thermal, isArabic: true))",
-                summaryEN: "Healthy: Drop \(drop)% | Thermal: \(thermalStateString(thermal, isArabic: false))"
+                summaryAR: "ممتاز: \(dropTextAR) | Throttling \(throttle)% | \(liveFPS) FPS",
+                summaryEN: "Healthy: \(dropTextEN) | Throttling \(throttle)% | \(liveFPS) FPS"
             )
         }
     }
@@ -181,7 +297,7 @@ final class BatteryBoardViewModel: ObservableObject {
         standbyRemainingText = "00:00"
         let drop = max(0, standbyStartBattery - currentBatteryPercent())
 
-        if drop >= 3 {
+        if drop >= 5 {
             soundHaptics.playFail()
             store.updateResult(
                 .standbyDrain,
@@ -189,22 +305,11 @@ final class BatteryBoardViewModel: ObservableObject {
                 summaryAR: "احتمال تسريب بوردة: هبوط \(drop)% في السكون",
                 summaryEN: "Possible Board Drain: \(drop)% drop in standby"
             )
-        } else if drop >= 2 {
-            soundHaptics.playWarning()
-            store.updateResult(
-                .standbyDrain,
-                status: .warning,
-                summaryAR: "هبوط \(drop)% في السكون (يحتاج مراجعة)",
-                summaryEN: "\(drop)% standby drop (monitor)"
-            )
         } else {
             soundHaptics.playSuccess()
-            store.updateResult(
-                .standbyDrain,
-                status: .passed,
-                summaryAR: "سليم: هبوط \(drop)% فقط في السكون",
-                summaryEN: "Clean: Only \(drop)% drop in standby"
-            )
+            let txtAR = drop == 0 ? "سليم: أقل من 5% حسب قراءة النظام" : "هبوط \(drop)% في السكون"
+            let txtEN = drop == 0 ? "Clean: <5% (System 5% step)" : "\(drop)% standby drop"
+            store.updateResult(.standbyDrain, status: .passed, summaryAR: txtAR, summaryEN: txtEN)
         }
     }
 
@@ -486,7 +591,7 @@ final class BatteryBoardViewModel: ObservableObject {
     // MARK: - Helpers
     private func currentBatteryPercent() -> Int {
         let raw = UIDevice.current.batteryLevel
-        if raw < 0 { return 100 } // Simulator fallback
+        if raw < 0 { return 100 }
         return Int((raw * 100.0).rounded())
     }
 

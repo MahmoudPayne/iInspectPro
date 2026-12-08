@@ -7,26 +7,39 @@ struct ReportTabView: View {
 
     @State private var signatureStrokes: [[CGPoint]] = []
     @State private var generatedPDFURL: URL?
+    @State private var baseCleanPriceText: String = ""
+    @State private var archiveSearchIMEI: String = ""
+    @State private var archiveSavedBanner = false
+
+    private var filteredArchive: [ShopArchiveRecord] {
+        let q = archiveSearchIMEI.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return store.archiveRecords }
+        return store.archiveRecords.filter {
+            $0.imei.localizedCaseInsensitiveContains(q) ||
+            $0.modelName.localizedCaseInsensitiveContains(q) ||
+            $0.serial.localizedCaseInsensitiveContains(q)
+        }
+    }
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 14) {
                 scoreSummaryCard
+                fairPriceCalculatorCard
                 shopAndSignatureCard
                 exportPDFCard
+                shopArchiveCard
                 testsBreakdownCard
-                phase2PlaceholderCard
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .proTabScrollContent()
         }
-        .background(ProTheme.background)
+        .background(ProTheme.backgroundGradient.ignoresSafeArea())
     }
 
     // MARK: - 1. Score Summary Card
     private var scoreSummaryCard: some View {
         VStack(spacing: 12) {
-            HStack {
+            HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(l10n.t("التقييم النهائي للفحص", "Final Inspection Score"))
                         .font(.headline)
@@ -37,9 +50,7 @@ struct ReportTabView: View {
                         .foregroundColor(ProTheme.textSecondary)
                 }
                 Spacer()
-                Text("\(store.scorePercentage)%")
-                    .font(.system(size: 32, weight: .bold, design: .rounded))
-                    .foregroundColor(scoreColor)
+                NeonScoreRing(score: store.scorePercentage, size: 68)
             }
 
             HStack(spacing: 10) {
@@ -51,7 +62,71 @@ struct ReportTabView: View {
         .proCard()
     }
 
-    // MARK: - 2. Shop Info & Customer Signature
+    // MARK: - 2. Merchant Fair Price Calculator (Private - Not in Customer PDF)
+    private var fairPriceCalculatorCard: some View {
+        let basePrice = Double(baseCleanPriceText.filter { $0.isNumber || $0 == "." }) ?? 0
+        let fairPrice = store.fairBuyPrice(baseCleanPrice: basePrice)
+        let failed = store.failedTestIDs
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(l10n.t("وضع التاجر: حاسبة السعر العادل", "Merchant: Fair Buy Price"), systemImage: "banknote.fill")
+                    .font(.headline)
+                    .foregroundColor(ProTheme.neonCyan)
+                    .arabicSafeText()
+                Spacer()
+                Text(l10n.t("خاص بالمحل", "Shop Only"))
+                    .font(.caption2.bold())
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(ProTheme.neonPurple.opacity(0.2))
+                    .foregroundColor(ProTheme.neonPurple)
+                    .clipShape(Capsule())
+            }
+
+            TextField(l10n.t("سعر الجهاز السليم في السوق (جنيه/دولار)", "Clean Market Price"), text: $baseCleanPriceText)
+                .keyboardType(.decimalPad)
+                .padding(10)
+                .background(ProTheme.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .foregroundColor(ProTheme.textPrimary)
+
+            if !failed.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(l10n.t("الخصومات التلقائية للعيوب المرصودة:", "Auto-Deductions for Failed Tests:"))
+                        .font(.caption.bold())
+                        .foregroundColor(ProTheme.warning)
+                    ForEach(failed) { id in
+                        HStack {
+                            Text(id.title(isArabic: l10n.isArabic))
+                                .font(.caption2)
+                                .foregroundColor(ProTheme.textSecondary)
+                            Spacer()
+                            Text("-\(Int(id.defaultDeductionAmount))")
+                                .font(.caption2.monospacedDigit().bold())
+                                .foregroundColor(ProTheme.danger)
+                        }
+                    }
+                }
+            }
+
+            if basePrice > 0 {
+                HStack {
+                    Text(l10n.t("أقصى سعر شراء عادل:", "Max Fair Buy Price:"))
+                        .font(.subheadline.bold())
+                        .foregroundColor(ProTheme.textPrimary)
+                    Spacer()
+                    Text("\(Int(fairPrice))")
+                        .font(.title2.monospacedDigit().bold())
+                        .foregroundColor(ProTheme.success)
+                }
+                .padding(.top, 4)
+            }
+        }
+        .proCard(borderColor: ProTheme.neonCyan.opacity(0.45))
+    }
+
+    // MARK: - 3. Shop Info & Customer Signature
     private var shopAndSignatureCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(l10n.t("بيانات المحل وتوقيع العميل", "Shop Info & Customer Signature"), systemImage: "signature")
@@ -103,7 +178,7 @@ struct ReportTabView: View {
         .proCard()
     }
 
-    // MARK: - 3. Export PDF Card
+    // MARK: - 4. Export PDF & Save to Archive
     private var exportPDFCard: some View {
         VStack(spacing: 10) {
             Button {
@@ -129,20 +204,85 @@ struct ReportTabView: View {
                 .buttonStyle(ProSecondaryButtonStyle(color: ProTheme.success))
             }
 
-            Button {
-                soundHaptics.playWarning()
-                store.resetAllTests()
-                signatureStrokes.removeAll()
-                generatedPDFURL = nil
-            } label: {
-                Label(l10n.t("بدء فحص جهاز جديد (تصفير)", "Reset All Tests"), systemImage: "arrow.counterclockwise")
+            HStack(spacing: 10) {
+                Button {
+                    soundHaptics.playSuccess()
+                    store.saveCurrentToArchive()
+                    archiveSavedBanner = true
+                } label: {
+                    Label(l10n.t("حفظ في الأرشيف", "Save to Archive"), systemImage: "archivebox.fill")
+                }
+                .buttonStyle(ProSecondaryButtonStyle(color: ProTheme.neonCyan))
+
+                Button {
+                    soundHaptics.playWarning()
+                    store.resetAllTests()
+                    signatureStrokes.removeAll()
+                    generatedPDFURL = nil
+                    archiveSavedBanner = false
+                } label: {
+                    Label(l10n.t("فحص جديد", "Reset"), systemImage: "arrow.counterclockwise")
+                }
+                .buttonStyle(ProSecondaryButtonStyle(color: ProTheme.danger))
             }
-            .buttonStyle(ProSecondaryButtonStyle(color: ProTheme.danger))
+
+            if archiveSavedBanner {
+                Text(l10n.t("تم حفظ الفحص في أرشيف المحل بنجاح", "Saved to Shop Archive"))
+                    .font(.caption.bold())
+                    .foregroundColor(ProTheme.success)
+            }
         }
         .proCard()
     }
 
-    // MARK: - 4. All Tests Breakdown
+    // MARK: - 5. Shop Inspection Archive (with IMEI Search)
+    private var shopArchiveCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(l10n.t("أرشيف فحوصات المحل", "Shop Inspection Archive"), systemImage: "tray.full.fill")
+                .font(.headline)
+                .foregroundColor(ProTheme.textPrimary)
+                .arabicSafeText()
+
+            TextField(l10n.t("بحث سريع بالـ IMEI أو الموديل...", "Search by IMEI or Model..."), text: $archiveSearchIMEI)
+                .padding(9)
+                .background(ProTheme.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .foregroundColor(ProTheme.textPrimary)
+
+            if filteredArchive.isEmpty {
+                Text(l10n.t("لا توجد فحوصات محفوظة بعد.", "No archived inspections yet."))
+                    .font(.caption)
+                    .foregroundColor(ProTheme.textSecondary)
+            } else {
+                ForEach(filteredArchive.prefix(15)) { item in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(item.modelName) — \(item.scorePercentage)%")
+                                .font(.subheadline.bold())
+                                .foregroundColor(ProTheme.textPrimary)
+                            Text("IMEI: \(item.imei) | \(item.date.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundColor(ProTheme.textSecondary)
+                        }
+                        Spacer()
+                        Button {
+                            soundHaptics.playTap()
+                            store.deleteArchiveRecord(id: item.id)
+                        } label: {
+                            Image(systemName: "trash")
+                                .foregroundColor(ProTheme.danger)
+                        }
+                    }
+                    .padding(8)
+                    .background(ProTheme.elevated)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+            }
+        }
+        .proCard()
+    }
+
+    // MARK: - 6. All Tests Breakdown
     private var testsBreakdownCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(l10n.t("ملخص جميع الاختبارات", "All Tests Breakdown"))
@@ -173,33 +313,6 @@ struct ReportTabView: View {
             }
         }
         .proCard()
-    }
-
-    // MARK: - 5. Phase 2 Placeholder
-    private var phase2PlaceholderCard: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "waveform.and.mic")
-                .font(.title2)
-                .foregroundColor(ProTheme.accent)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(l10n.t("المرحلة 2: الصوت والكاميرا والأنتنة", "Phase 2: Audio, Camera & Antenna"))
-                    .font(.subheadline.weight(.bold))
-                    .foregroundColor(ProTheme.textPrimary)
-                    .arabicSafeText()
-                Text(l10n.t("مجهز لإضافة اختبارات السماعات، الميكروفونات، العدسات، و Face ID / الشبكة.", "Structured slot ready for Speakers, Mics, Cameras, Face ID & Cellular tests."))
-                    .font(.caption)
-                    .foregroundColor(ProTheme.textSecondary)
-                    .arabicSafeText()
-            }
-            Spacer()
-        }
-        .proCard(borderColor: ProTheme.accent.opacity(0.4))
-    }
-
-    private var scoreColor: Color {
-        if store.scorePercentage >= 85 { return ProTheme.success }
-        if store.scorePercentage >= 60 { return ProTheme.warning }
-        return ProTheme.danger
     }
 
     private func statPill(_ title: String, count: Int, color: Color) -> some View {

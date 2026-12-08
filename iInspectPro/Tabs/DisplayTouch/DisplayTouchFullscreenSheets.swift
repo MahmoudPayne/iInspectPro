@@ -28,8 +28,8 @@ struct LockScreenHapticSheet: View {
 
                         Text(
                             l10n.t(
-                                "اضغط مطوّلاً على زرار الفلاش والكاميرا في الأسفل (محاكاة شاشة القفل)",
-                                "Long-press Flashlight & Camera corners at bottom (Lock Screen Simulation)"
+                                "ثبّت إصبعك (1 ثانية) على زرار الفلاش ثم الكاميرا أسفل الشاشة",
+                                "Steady 1-second long-press on Flashlight & Camera corners at bottom"
                             )
                         )
                         .font(.subheadline)
@@ -42,17 +42,45 @@ struct LockScreenHapticSheet: View {
                         HStack {
                             cornerButton(
                                 icon: "flashlight.on.fill",
-                                label: leftCornerMs.map { "\($0) ms" } ?? "Flash",
+                                label: leftCornerMs.map { "\($0) ms" } ?? "Flash (1s)",
                                 passed: leftCornerMs != nil,
                                 isPressing: leftPressStart != nil
                             )
+                            .onLongPressGesture(minimumDuration: 1.0, maximumDistance: 35, pressing: { pressing in
+                                if pressing {
+                                    leftPressStart = Date()
+                                } else {
+                                    leftPressStart = nil
+                                }
+                            }, perform: {
+                                if leftCornerMs == nil {
+                                    leftCornerMs = 1000
+                                    soundHaptics.playSuccess()
+                                    checkAutoFinish()
+                                }
+                            })
+
                             Spacer()
+
                             cornerButton(
                                 icon: "camera.fill",
-                                label: rightCornerMs.map { "\($0) ms" } ?? "Camera",
+                                label: rightCornerMs.map { "\($0) ms" } ?? "Camera (1s)",
                                 passed: rightCornerMs != nil,
                                 isPressing: rightPressStart != nil
                             )
+                            .onLongPressGesture(minimumDuration: 1.0, maximumDistance: 35, pressing: { pressing in
+                                if pressing {
+                                    rightPressStart = Date()
+                                } else {
+                                    rightPressStart = nil
+                                }
+                            }, perform: {
+                                if rightCornerMs == nil {
+                                    rightCornerMs = 1000
+                                    soundHaptics.playSuccess()
+                                    checkAutoFinish()
+                                }
+                            })
                         }
                         .padding(.horizontal, 36)
                         .padding(.bottom, 44)
@@ -75,17 +103,6 @@ struct LockScreenHapticSheet: View {
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                        .onChanged { value in
-                            handleTouchChanged(location: value.location, size: geo.size)
-                        }
-                        .onEnded { _ in
-                            leftPressStart = nil
-                            rightPressStart = nil
-                        }
-                )
             }
             .environment(\.layoutDirection, .leftToRight)
         }

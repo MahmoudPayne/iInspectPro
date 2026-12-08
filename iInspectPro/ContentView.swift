@@ -14,31 +14,37 @@ struct ContentView: View {
             TabView(selection: $selectedTab) {
                 IdentityTabView()
                     .tabItem {
-                        Label(l10n.t("الهوية والضريبة", "Identity"), systemImage: "person.text.rectangle.fill")
+                        Label(l10n.t("الهوية", "Identity"), systemImage: "person.text.rectangle.fill")
                     }
                     .tag(0)
 
                 BatteryBoardTabView()
                     .tabItem {
-                        Label(l10n.t("البطارية والبوردة", "Battery & Board"), systemImage: "battery.100.bolt")
+                        Label(l10n.t("البطارية", "Battery"), systemImage: "battery.100.bolt")
                     }
                     .tag(1)
 
                 DisplayTouchTabView()
                     .tabItem {
-                        Label(l10n.t("الشاشة واللمس", "Display & Touch"), systemImage: "iphone.gen3.radiowaves.left.and.right")
+                        Label(l10n.t("الشاشة", "Display"), systemImage: "iphone.gen3.radiowaves.left.and.right")
                     }
                     .tag(2)
 
-                ReportTabView()
+                HardwareAntennaTabView()
                     .tabItem {
-                        Label(l10n.t("التقرير والـ PDF", "Report & PDF"), systemImage: "doc.text.fill")
+                        Label(l10n.t("الصوت والكاميرا", "Hardware"), systemImage: "waveform.and.mic")
                     }
                     .tag(3)
+
+                ReportTabView()
+                    .tabItem {
+                        Label(l10n.t("التقرير", "Report"), systemImage: "doc.text.fill")
+                    }
+                    .tag(4)
             }
-            .tint(ProTheme.accent)
+            .tint(ProTheme.neonCyan)
         }
-        .background(ProTheme.background.ignoresSafeArea())
+        .background(ProTheme.backgroundGradient.ignoresSafeArea())
         .environment(\.layoutDirection, l10n.language.layoutDirection)
         .onChange(of: selectedTab) { _ in
             soundHaptics.playTap()
@@ -48,13 +54,15 @@ struct ContentView: View {
     private var topHeaderBar: some View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
+                NeonScoreRing(score: store.scorePercentage, size: 42)
+
                 VStack(alignment: .leading, spacing: 2) {
                     Text("iInspect Pro")
                         .font(.headline.bold())
-                        .foregroundColor(ProTheme.textPrimary)
+                        .foregroundStyle(ProTheme.neonAccentGradient)
                     Text(store.detectedSpec?.marketingName ?? store.hardwareIdentifier)
                         .font(.caption)
-                        .foregroundColor(ProTheme.accent)
+                        .foregroundColor(ProTheme.textSecondary)
                         .arabicSafeText()
                 }
 
@@ -65,10 +73,10 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: soundHaptics.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                         .font(.subheadline)
-                        .foregroundColor(soundHaptics.isMuted ? ProTheme.danger : ProTheme.textPrimary)
+                        .foregroundColor(soundHaptics.isMuted ? ProTheme.danger : ProTheme.neonCyan)
                         .frame(width: 36, height: 32)
                         .background(ProTheme.elevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
                 }
 
                 Button {
@@ -81,7 +89,7 @@ struct ContentView: View {
                         .padding(.horizontal, 10)
                         .frame(height: 32)
                         .background(ProTheme.elevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
                 }
             }
 
@@ -93,15 +101,15 @@ struct ContentView: View {
                     Spacer()
                     Text("\(store.completedCount)/\(store.totalCount) (\(Int(store.progress * 100))%)")
                         .font(.caption2.monospacedDigit().bold())
-                        .foregroundColor(ProTheme.textPrimary)
+                        .foregroundColor(ProTheme.neonCyan)
                 }
                 ProgressView(value: store.progress)
-                    .tint(ProTheme.success)
+                    .tint(ProTheme.neonCyan)
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(ProTheme.surface)
+        .padding(.vertical, 8)
+        .background(ProTheme.bgTop.opacity(0.92))
         .overlay(
             Rectangle()
                 .fill(ProTheme.border)

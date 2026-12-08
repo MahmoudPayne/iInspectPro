@@ -26,6 +26,10 @@
 		B10000010000000000000011 /* PDFReportGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000010000000000000011 /* PDFReportGenerator.swift */; };
 		B10000010000000000000012 /* ReportTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000010000000000000012 /* ReportTabView.swift */; };
 		B10000010000000000000013 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F10000010000000000000013 /* Assets.xcassets */; };
+		B10000010000000000000014 /* AudioProViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000010000000000000015 /* AudioProViewModel.swift */; };
+		B10000010000000000000015 /* CameraProViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000010000000000000016 /* CameraProViewModel.swift */; };
+		B10000010000000000000016 /* AntennaSensorsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000010000000000000017 /* AntennaSensorsViewModel.swift */; };
+		B10000010000000000000017 /* HardwareAntennaTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000010000000000000018 /* HardwareAntennaTabView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -50,6 +54,10 @@
 		F10000010000000000000012 /* ReportTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportTabView.swift; sourceTree = "<group>"; };
 		F10000010000000000000013 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F10000010000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F10000010000000000000015 /* AudioProViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioProViewModel.swift; sourceTree = "<group>"; };
+		F10000010000000000000016 /* CameraProViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraProViewModel.swift; sourceTree = "<group>"; };
+		F10000010000000000000017 /* AntennaSensorsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AntennaSensorsViewModel.swift; sourceTree = "<group>"; };
+		F10000010000000000000018 /* HardwareAntennaTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HardwareAntennaTabView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -110,6 +118,7 @@
 				G10000010000000000000006 /* Identity */,
 				G10000010000000000000007 /* BatteryBoard */,
 				G10000010000000000000008 /* DisplayTouch */,
+				G1000001000000000000000A /* HardwareAntenna */,
 				G10000010000000000000009 /* Report */,
 			);
 			path = Tabs;
@@ -142,6 +151,17 @@
 				F1000001000000000000000F /* DisplayTouchTabView.swift */,
 			);
 			path = DisplayTouch;
+			sourceTree = "<group>";
+		};
+		G1000001000000000000000A /* HardwareAntenna */ = {
+			isa = PBXGroup;
+			children = (
+				F10000010000000000000015 /* AudioProViewModel.swift */,
+				F10000010000000000000016 /* CameraProViewModel.swift */,
+				F10000010000000000000017 /* AntennaSensorsViewModel.swift */,
+				F10000010000000000000018 /* HardwareAntennaTabView.swift */,
+			);
+			path = HardwareAntenna;
 			sourceTree = "<group>";
 		};
 		G10000010000000000000009 /* Report */ = {
@@ -242,6 +262,10 @@
 				B10000010000000000000010 /* SignatureCanvasView.swift in Sources */,
 				B10000010000000000000011 /* PDFReportGenerator.swift in Sources */,
 				B10000010000000000000012 /* ReportTabView.swift in Sources */,
+				B10000010000000000000014 /* AudioProViewModel.swift in Sources */,
+				B10000010000000000000015 /* CameraProViewModel.swift in Sources */,
+				B10000010000000000000016 /* AntennaSensorsViewModel.swift in Sources */,
+				B10000010000000000000017 /* HardwareAntennaTabView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
