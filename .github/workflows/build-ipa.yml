@@ -1,0 +1,59 @@
+name: Build iInspectPro Unsigned IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select latest Xcode
+        run: |
+          sudo xcode-select -s $(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)/Contents/Developer
+          xcodebuild -version
+
+      - name: Build unsigned app bundle
+        run: |
+          rm -rf build
+          xcodebuild \
+            -project iInspectPro.xcodeproj \
+            -scheme iInspectPro \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package iInspectPro-unsigned.ipa
+        run: |
+          APP_PATH=$(find build/DerivedData -name "iInspectPro.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "Error: iInspectPro.app not found!"
+            exit 1
+          fi
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          cd build
+          zip -qry ../iInspectPro-unsigned.ipa Payload
+          cd ..
+          ls -lh iInspectPro-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: iInspectPro-unsigned-ipa
+          path: iInspectPro-unsigned.ipa
+          retention-days: 30

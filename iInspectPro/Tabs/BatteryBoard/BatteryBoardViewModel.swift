@@ -1,0 +1,520 @@
+import Foundation
+import UIKit
+import Combine
+
+@MainActor
+final class BatteryBoardViewModel: ObservableObject {
+    // Stress Test
+    @Published var isStressRunning = false
+    @Published var stressDurationSeconds = 60
+    @Published var stressRemainingText = "00:00"
+    @Published var stressProgress: Double = 0
+    @Published var currentThermalLabel = "Nominal"
+    @Published var stressStartBattery: Int = 0
+    @Published var stressCurrentBattery: Int = 0
+    private var stressTask: Task<Void, Never>?
+    private var stressWorkers: [Task<Void, Never>] = []
+
+    // Standby Drain Test
+    @Published var isStandbyRunning = false
+    @Published var standbyDurationSeconds = 300
+    @Published var standbyRemainingText = "00:00"
+    @Published var standbyProgress: Double = 0
+    @Published var standbyStartBattery: Int = 0
+    private var standbyTask: Task<Void, Never>?
+
+    // NAND Speed Test
+    @Published var isNandRunning = false
+    @Published var nandRemainingText = "00:00"
+    @Published var nandStatusText = ""
+    private var nandTask: Task<Void, Never>?
+
+    // Charging Stability Test
+    @Published var isChargingRunning = false
+    @Published var chargingRemainingText = "00:00"
+    @Published var chargingProgress: Double = 0
+    @Published var chargingDisconnectCount = 0
+    private var chargingTask: Task<Void, Never>?
+
+    // Analytics & Panic
+    @Published var analyticsReportAR = ""
+    @Published var analyticsReportEN = ""
+    @Published var panicReportAR = ""
+    @Published var panicReportEN = ""
+
+    func stopAllTimers() {
+        stressTask?.cancel()
+        stressTask = nil
+        stressWorkers.forEach { $0.cancel() }
+        stressWorkers.removeAll()
+        isStressRunning = false
+
+        standbyTask?.cancel()
+        standbyTask = nil
+        isStandbyRunning = false
+
+        nandTask?.cancel()
+        nandTask = nil
+        isNandRunning = false
+
+        chargingTask?.cancel()
+        chargingTask = nil
+        isChargingRunning = false
+    }
+
+    // MARK: - 1. Battery Stress Test
+    func startStressTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        stopAllTimers()
+        UIDevice.current.isBatteryMonitoringEnabled = true
+
+        let total = Double(stressDurationSeconds)
+        let startLevel = currentBatteryPercent()
+        stressStartBattery = startLevel
+        stressCurrentBattery = startLevel
+        isStressRunning = true
+        soundHaptics.playTap()
+
+        // Launch CPU/Memory compute workers on background threads
+        let workerCount = max(2, ProcessInfo.processInfo.processorCount - 1)
+        for _ in 0..<workerCount {
+            let worker = Task.detached(priority: .userInitiated) {
+                var acc = 1.0001
+                while !Task.isCancelled {
+                    for i in 1...10_000 {
+                        acc = sin(acc + Double(i)) * cos(acc) + sqrt(abs(acc) + 1.0)
+                    }
+                    if acc.isNaN { acc = 1.0 }
+                    await Task.yield()
+                }
+            }
+            stressWorkers.append(worker)
+        }
+
+        let startDate = Date()
+        stressTask = Task {
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(startDate)
+                let remaining = max(0, total - elapsed)
+                stressProgress = min(1.0, elapsed / total)
+                stressRemainingText = formatTime(remaining)
+                stressCurrentBattery = currentBatteryPercent()
+                currentThermalLabel = thermalStateString(ProcessInfo.processInfo.thermalState, isArabic: isArabic)
+
+                if remaining <= 0 {
+                    finishStressTest(store: store, soundHaptics: soundHaptics)
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000) // 0.25s UI update
+            }
+        }
+    }
+
+    private func finishStressTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+        stressWorkers.forEach { $0.cancel() }
+        stressWorkers.removeAll()
+        isStressRunning = false
+        stressProgress = 1.0
+        stressRemainingText = "00:00"
+
+        let endBattery = currentBatteryPercent()
+        stressCurrentBattery = endBattery
+        let drop = max(0, stressStartBattery - endBattery)
+        let thermal = ProcessInfo.processInfo.thermalState
+
+        let isHighDrop = (stressDurationSeconds <= 60 && drop > 4) || (stressDurationSeconds > 60 && drop > 10)
+        if thermal == .critical || isHighDrop {
+            soundHaptics.playFail()
+            store.updateResult(
+                .batteryStress,
+                status: .failed,
+                summaryAR: "هبوط \(drop)% | حرارة: \(thermalStateString(thermal, isArabic: true))",
+                summaryEN: "Drop \(drop)% | Thermal: \(thermalStateString(thermal, isArabic: false))"
+            )
+        } else if thermal == .serious || drop >= 3 {
+            soundHaptics.playWarning()
+            store.updateResult(
+                .batteryStress,
+                status: .warning,
+                summaryAR: "هبوط \(drop)% | حرارة: \(thermalStateString(thermal, isArabic: true))",
+                summaryEN: "Drop \(drop)% | Thermal: \(thermalStateString(thermal, isArabic: false))"
+            )
+        } else {
+            soundHaptics.playSuccess()
+            store.updateResult(
+                .batteryStress,
+                status: .passed,
+                summaryAR: "ممتاز: هبوط \(drop)% | حرارة: \(thermalStateString(thermal, isArabic: true))",
+                summaryEN: "Healthy: Drop \(drop)% | Thermal: \(thermalStateString(thermal, isArabic: false))"
+            )
+        }
+    }
+
+    // MARK: - 2. Standby Drain Test
+    func startStandbyTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+        stopAllTimers()
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let total = Double(standbyDurationSeconds)
+        standbyStartBattery = currentBatteryPercent()
+        isStandbyRunning = true
+        soundHaptics.playTap()
+
+        let startDate = Date()
+        standbyTask = Task {
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(startDate)
+                let remaining = max(0, total - elapsed)
+                standbyProgress = min(1.0, elapsed / total)
+                standbyRemainingText = formatTime(remaining)
+
+                if remaining <= 0 {
+                    finishStandbyTest(store: store, soundHaptics: soundHaptics)
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+    }
+
+    private func finishStandbyTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+        isStandbyRunning = false
+        standbyProgress = 1.0
+        standbyRemainingText = "00:00"
+        let drop = max(0, standbyStartBattery - currentBatteryPercent())
+
+        if drop >= 3 {
+            soundHaptics.playFail()
+            store.updateResult(
+                .standbyDrain,
+                status: .failed,
+                summaryAR: "احتمال تسريب بوردة: هبوط \(drop)% في السكون",
+                summaryEN: "Possible Board Drain: \(drop)% drop in standby"
+            )
+        } else if drop >= 2 {
+            soundHaptics.playWarning()
+            store.updateResult(
+                .standbyDrain,
+                status: .warning,
+                summaryAR: "هبوط \(drop)% في السكون (يحتاج مراجعة)",
+                summaryEN: "\(drop)% standby drop (monitor)"
+            )
+        } else {
+            soundHaptics.playSuccess()
+            store.updateResult(
+                .standbyDrain,
+                status: .passed,
+                summaryAR: "سليم: هبوط \(drop)% فقط في السكون",
+                summaryEN: "Clean: Only \(drop)% drop in standby"
+            )
+        }
+    }
+
+    // MARK: - 3. NAND Speed Test (150MB Temp Write/Read)
+    func startNandSpeedTest(store: InspectionStore, soundHaptics: SoundHapticsManager, isArabic: Bool) {
+        stopAllTimers()
+        isNandRunning = true
+        nandStatusText = isArabic ? "جاري كتابة وقراءة 150MB..." : "Writing & reading 150MB..."
+        soundHaptics.playTap()
+
+        let maxSeconds = 20.0
+        let startDate = Date()
+
+        nandTask = Task {
+            let timerLoop = Task {
+                while !Task.isCancelled {
+                    let remaining = max(0, maxSeconds - Date().timeIntervalSince(startDate))
+                    nandRemainingText = formatTime(remaining)
+                    if remaining <= 0 { break }
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                }
+            }
+
+            let result = await Task.detached(priority: .userInitiated) { () -> (writeMBps: Double, readMBps: Double, ok: Bool) in
+                let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("iInspect_nand_test.bin")
+                defer { try? FileManager.default.removeItem(at: tempURL) }
+
+                let totalBytes = 150 * 1024 * 1024
+                let chunkSize = 5 * 1024 * 1024
+                let chunk = Data(repeating: 0xA5, count: chunkSize)
+
+                do {
+                    FileManager.default.createFile(atPath: tempURL.path, contents: nil)
+                    let writeStart = CFAbsoluteTimeGetCurrent()
+                    let handle = try FileHandle(forWritingTo: tempURL)
+                    let iterations = totalBytes / chunkSize
+                    for _ in 0..<iterations {
+                        if Task.isCancelled { break }
+                        try handle.write(contentsOf: chunk)
+                    }
+                    try handle.synchronize()
+                    try handle.close()
+                    let writeElapsed = max(0.01, CFAbsoluteTimeGetCurrent() - writeStart)
+                    let writeSpeed = 150.0 / writeElapsed
+
+                    let readStart = CFAbsoluteTimeGetCurrent()
+                    let readHandle = try FileHandle(forReadingFrom: tempURL)
+                    while true {
+                        if Task.isCancelled { break }
+                        let data = try readHandle.read(upToCount: chunkSize)
+                        if data == nil || data?.isEmpty == true { break }
+                    }
+                    try readHandle.close()
+                    let readElapsed = max(0.01, CFAbsoluteTimeGetCurrent() - readStart)
+                    let readSpeed = 150.0 / readElapsed
+
+                    return (writeSpeed, readSpeed, true)
+                } catch {
+                    return (0, 0, false)
+                }
+            }.value
+
+            timerLoop.cancel()
+            isNandRunning = false
+            nandRemainingText = "00:00"
+
+            if result.ok {
+                store.nandWriteMBps = result.writeMBps
+                store.nandReadMBps = result.readMBps
+                let wStr = String(format: "%.0f", result.writeMBps)
+                let rStr = String(format: "%.0f", result.readMBps)
+                nandStatusText = "W: \(wStr) MB/s | R: \(rStr) MB/s"
+
+                if result.writeMBps < 200 || result.readMBps < 300 {
+                    soundHaptics.playWarning()
+                    store.updateResult(
+                        .nandSpeed,
+                        status: .warning,
+                        summaryAR: "سرعة متوسطة (كتابة \(wStr) / قراءة \(rStr) MB/s)",
+                        summaryEN: "Moderate Speed (W: \(wStr) / R: \(rStr) MB/s)"
+                    )
+                } else {
+                    soundHaptics.playSuccess()
+                    store.updateResult(
+                        .nandSpeed,
+                        status: .passed,
+                        summaryAR: "ممتازة (كتابة \(wStr) / قراءة \(rStr) MB/s)",
+                        summaryEN: "Fast NVMe (W: \(wStr) / R: \(rStr) MB/s)"
+                    )
+                }
+            } else {
+                soundHaptics.playFail()
+                nandStatusText = isArabic ? "تعذر إتمام اختبار الذاكرة" : "NAND test failed"
+                store.updateResult(
+                    .nandSpeed,
+                    status: .failed,
+                    summaryAR: "فشل اختبار القراءة والكتابة",
+                    summaryEN: "Read/Write test failed"
+                )
+            }
+        }
+    }
+
+    // MARK: - 4. Charging Stability Test (30s)
+    func startChargingTest(store: InspectionStore, soundHaptics: SoundHapticsManager) {
+        stopAllTimers()
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let total = 30.0
+        isChargingRunning = true
+        chargingDisconnectCount = 0
+        soundHaptics.playTap()
+
+        let startDate = Date()
+        var lastChargingState = UIDevice.current.batteryState
+        var wasEverCharging = (lastChargingState == .charging || lastChargingState == .full)
+
+        chargingTask = Task {
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(startDate)
+                let remaining = max(0, total - elapsed)
+                chargingProgress = min(1.0, elapsed / total)
+                chargingRemainingText = formatTime(remaining)
+
+                let currentState = UIDevice.current.batteryState
+                if currentState == .charging || currentState == .full {
+                    wasEverCharging = true
+                }
+                if (lastChargingState == .charging || lastChargingState == .full) && currentState == .unplugged {
+                    chargingDisconnectCount += 1
+                }
+                lastChargingState = currentState
+
+                if remaining <= 0 {
+                    finishChargingTest(wasEverCharging: wasEverCharging, store: store, soundHaptics: soundHaptics)
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+    }
+
+    private func finishChargingTest(wasEverCharging: Bool, store: InspectionStore, soundHaptics: SoundHapticsManager) {
+        isChargingRunning = false
+        chargingProgress = 1.0
+        chargingRemainingText = "00:00"
+
+        if !wasEverCharging {
+            soundHaptics.playFail()
+            store.updateResult(
+                .chargingStability,
+                status: .failed,
+                summaryAR: "لم يتم توصيل الشاحن أثناء الاختبار",
+                summaryEN: "No charger detected during test"
+            )
+        } else if chargingDisconnectCount > 0 {
+            soundHaptics.playWarning()
+            store.updateResult(
+                .chargingStability,
+                status: .warning,
+                summaryAR: "تذبذب في السوكيت (\(chargingDisconnectCount) فصل)",
+                summaryEN: "Socket wobble (\(chargingDisconnectCount) disconnects)"
+            )
+        } else {
+            soundHaptics.playSuccess()
+            store.updateResult(
+                .chargingStability,
+                status: .passed,
+                summaryAR: "الشحن مستقر تماماً خلال 30 ثانية",
+                summaryEN: "Charging stable for 30s"
+            )
+        }
+    }
+
+    // MARK: - 5. Analytics & Panic-Full File Parser
+    func parseImportedFile(url: URL, store: InspectionStore, soundHaptics: SoundHapticsManager) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        guard let data = try? Data(contentsOf: url),
+              let content = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .ascii) else {
+            soundHaptics.playFail()
+            return
+        }
+
+        let filename = url.lastPathComponent.lowercased()
+        if filename.contains("panic") || content.contains("panicString") || content.contains("macOSPanicString") {
+            analyzePanicLog(content: content, store: store, soundHaptics: soundHaptics)
+        } else {
+            analyzeBatteryAnalytics(content: content, store: store, soundHaptics: soundHaptics)
+        }
+    }
+
+    private func analyzeBatteryAnalytics(content: String, store: InspectionStore, soundHaptics: SoundHapticsManager) {
+        let cycles = extractInt(patterns: [
+            #""CycleCount"\s*:\s*(\d+)"#,
+            #""last_value_CycleCount"\s*:\s*(\d+)"#,
+            #"CycleCount\s*=\s*(\d+)"#
+        ], in: content)
+
+        let nominal = extractInt(patterns: [
+            #""NominalChargeCapacity"\s*:\s*(\d+)"#,
+            #""last_value_NominalChargeCapacity"\s*:\s*(\d+)"#,
+            #"NominalChargeCapacity\s*=\s*(\d+)"#
+        ], in: content)
+
+        store.cycleCount = cycles
+        store.nominalCapacityMah = nominal
+
+        if let cycles, let nominal {
+            let designMah = store.detectedSpec?.designBatteryMah ?? 3200
+            let healthPct = Int((Double(nominal) / Double(designMah)) * 100.0)
+            let isBoostedSuspect = healthPct > 106
+
+            if isBoostedSuspect {
+                soundHaptics.playWarning()
+                analyticsReportAR = "الدورات: \(cycles) | السعة: \(nominal) mAh (\(healthPct)%) — تحذير: سعة أعلى من الأصلي!"
+                analyticsReportEN = "Cycles: \(cycles) | Capacity: \(nominal) mAh (\(healthPct)%) — Warning: Above design!"
+                store.updateResult(.analyticsCapacity, status: .warning, summaryAR: analyticsReportAR, summaryEN: analyticsReportEN)
+            } else if healthPct < 80 {
+                soundHaptics.playWarning()
+                analyticsReportAR = "الدورات: \(cycles) | السعة: \(nominal) mAh (\(healthPct)%)"
+                analyticsReportEN = "Cycles: \(cycles) | Capacity: \(nominal) mAh (\(healthPct)%)"
+                store.updateResult(.analyticsCapacity, status: .warning, summaryAR: analyticsReportAR, summaryEN: analyticsReportEN)
+            } else {
+                soundHaptics.playSuccess()
+                analyticsReportAR = "الدورات: \(cycles) | السعة: \(nominal) mAh (\(healthPct)%)"
+                analyticsReportEN = "Cycles: \(cycles) | Capacity: \(nominal) mAh (\(healthPct)%)"
+                store.updateResult(.analyticsCapacity, status: .passed, summaryAR: analyticsReportAR, summaryEN: analyticsReportEN)
+            }
+        } else {
+            soundHaptics.playWarning()
+            analyticsReportAR = "لم يتم العثور على CycleCount/NominalChargeCapacity في هذا الملف"
+            analyticsReportEN = "CycleCount / NominalChargeCapacity not found in file"
+            store.updateResult(.analyticsCapacity, status: .warning, summaryAR: analyticsReportAR, summaryEN: analyticsReportEN)
+        }
+    }
+
+    private func analyzePanicLog(content: String, store: InspectionStore, soundHaptics: SoundHapticsManager) {
+        let lower = content.lowercased()
+        var causesAR: [String] = []
+        var causesEN: [String] = []
+
+        if lower.contains("charging") || lower.contains("hydra") || lower.contains("tristar") || lower.contains("tigris") || lower.contains("prs0") {
+            causesAR.append("فلاتة شحن / آي سي شحن")
+            causesEN.append("Charging Flex / Charging IC")
+        }
+        if lower.contains("tg0b") || lower.contains("tg0v") || lower.contains("thermal") || lower.contains("mic1") || lower.contains("sensor") {
+            causesAR.append("حساس حرارة / فلاتة باور أو فلاش")
+            causesEN.append("Thermal Sensor / Power or Flash Flex")
+        }
+        if lower.contains("baseband") || lower.contains("bb_") || lower.contains("ice") || lower.contains("mav") {
+            causesAR.append("بيس باند / شبكة")
+            causesEN.append("Baseband / Cellular")
+        }
+        if lower.contains("nand") || lower.contains("nvme") || lower.contains("ans2") {
+            causesAR.append("ذاكرة NAND / هارد")
+            causesEN.append("NAND Storage")
+        }
+        if causesAR.isEmpty {
+            causesAR.append("بوردة / معالج أو ووتش دوج عام")
+            causesEN.append("Logic Board / Watchdog Timeout")
+        }
+
+        let ar = "تم رصد Panic: " + causesAR.joined(separator: " + ")
+        let en = "Panic Detected: " + causesEN.joined(separator: " + ")
+        panicReportAR = ar
+        panicReportEN = en
+        store.panicSummaryAR = ar
+        store.panicSummaryEN = en
+
+        soundHaptics.playFail()
+        store.updateResult(.panicLogs, status: .failed, summaryAR: ar, summaryEN: en)
+    }
+
+    // MARK: - Helpers
+    private func currentBatteryPercent() -> Int {
+        let raw = UIDevice.current.batteryLevel
+        if raw < 0 { return 100 } // Simulator fallback
+        return Int((raw * 100.0).rounded())
+    }
+
+    private func formatTime(_ seconds: Double) -> String {
+        let s = Int(ceil(seconds))
+        return String(format: "%02d:%02d", s / 60, s % 60)
+    }
+
+    private func thermalStateString(_ state: ProcessInfo.ThermalState, isArabic: Bool) -> String {
+        switch state {
+        case .nominal: return isArabic ? "طبيعية" : "Nominal"
+        case .fair: return isArabic ? "دافئة" : "Fair"
+        case .serious: return isArabic ? "مرتفعة" : "Serious"
+        case .critical: return isArabic ? "حرجة جداً" : "Critical"
+        @unknown default: return isArabic ? "غير معروف" : "Unknown"
+        }
+    }
+
+    private func extractInt(patterns: [String], in text: String) -> Int? {
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+               let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+               match.numberOfRanges > 1,
+               let range = Range(match.range(at: 1), in: text),
+               let value = Int(text[range]) {
+                return value
+            }
+        }
+        return nil
+    }
+}
